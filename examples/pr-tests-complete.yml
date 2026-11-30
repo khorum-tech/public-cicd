@@ -20,7 +20,7 @@ jobs:
   # Check if backend code changed (anything outside frontend/, .github/, docs/)
   check-backend:
     name: Check Backend Changes
-    uses: violabs/public-cicd/.github/workflows/check-changes.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/check-changes.yml@main
     with:
       mode: exclude
       exclude-patterns: '^(frontend/|\.github/|docs/)'
@@ -28,7 +28,7 @@ jobs:
   # Check if frontend code changed
   check-frontend:
     name: Check Frontend Changes
-    uses: violabs/public-cicd/.github/workflows/check-changes.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/check-changes.yml@main
     with:
       mode: include
       include-patterns: '^frontend/'
@@ -38,7 +38,7 @@ jobs:
     name: Detekt
     needs: check-backend
     if: needs.check-backend.outputs.changed == 'true'
-    uses: violabs/public-cicd/.github/workflows/gradle-detekt.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-detekt.yml@main
     with:
       java-version: '21'
 
@@ -47,7 +47,7 @@ jobs:
     name: Build Check
     needs: [check-backend, detekt-check]
     if: needs.check-backend.outputs.changed == 'true'
-    uses: violabs/public-cicd/.github/workflows/gradle-build.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-build.yml@main
     with:
       java-version: '21'
       build-tasks: 'classes testClasses componentTestClasses'
@@ -58,7 +58,7 @@ jobs:
     name: Determine Changed Modules
     needs: [check-backend, build-check]
     if: needs.check-backend.outputs.changed == 'true' && needs.build-check.result == 'success'
-    uses: violabs/public-cicd/.github/workflows/gradle-detect-modules.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-detect-modules.yml@main
     with:
       java-version: '21'
 
@@ -66,7 +66,7 @@ jobs:
   unit-tests:
     needs: [check-backend, build-check, determine-modules]
     if: needs.determine-modules.outputs.has-modules == 'true'
-    uses: violabs/public-cicd/.github/workflows/gradle-matrix-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-matrix-tests.yml@main
     with:
       java-version: '21'
       modules-json: ${{ needs.determine-modules.outputs.matrix }}
@@ -80,7 +80,7 @@ jobs:
     name: Component Tests
     needs: [check-backend, build-check]
     if: needs.check-backend.outputs.changed == 'true' && needs.build-check.result == 'success'
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'Component Tests'
       java-version: '21'
@@ -91,7 +91,7 @@ jobs:
     name: API Tests
     needs: [check-backend, build-check]
     if: needs.check-backend.outputs.changed == 'true' && needs.build-check.result == 'success'
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'API Tests'
       java-version: '21'
@@ -102,7 +102,7 @@ jobs:
     name: Repo Slice Tests
     needs: [check-backend, build-check]
     if: needs.check-backend.outputs.changed == 'true' && needs.build-check.result == 'success'
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'Repo Slice Tests'
       java-version: '21'
@@ -113,7 +113,7 @@ jobs:
     name: Flow Tests
     needs: [check-backend, build-check]
     if: needs.check-backend.outputs.changed == 'true' && needs.build-check.result == 'success'
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'Flow Tests'
       java-version: '21'
@@ -124,7 +124,7 @@ jobs:
   frontend-unit-tests:
     needs: check-frontend
     if: needs.check-frontend.outputs.changed == 'true'
-    uses: violabs/public-cicd/.github/workflows/frontend-unit-tests-npm.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/frontend-unit-tests-npm.yml@main
     with:
       node-version: '22'
       working-directory: 'frontend'
@@ -135,7 +135,7 @@ jobs:
   frontend-e2e-tests:
     needs: check-frontend
     if: needs.check-frontend.outputs.changed == 'true'
-    uses: violabs/public-cicd/.github/workflows/frontend-e2e-tests-npm.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/frontend-e2e-tests-npm.yml@main
     with:
       node-version: '22'
       working-directory: 'frontend'
@@ -158,7 +158,7 @@ jobs:
       - frontend-e2e-tests
       - detekt-check
     if: always()
-    uses: violabs/public-cicd/.github/workflows/notify-discord.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/notify-discord.yml@main
     with:
       workflow_name: ${{ github.workflow }}
       build_result: ${{ needs.build-check.result }}

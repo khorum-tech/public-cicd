@@ -1,0 +1,65 @@
+name: Gradle CodeQL
+
+# CodeQL security analysis for a Gradle (Java/Kotlin) project. The caller must grant
+# `security-events: write`, `contents: read` and `actions: read`.
+
+on:
+  workflow_call:
+    inputs:
+      languages:
+        description: 'CodeQL language(s), comma-separated'
+        required: false
+        type: string
+        default: 'java-kotlin'
+      build-tasks:
+        description: 'Gradle tasks that compile the code for analysis'
+        required: false
+        type: string
+        default: 'classes testClasses'
+      gradle-args:
+        description: 'Additional Gradle arguments'
+        required: false
+        type: string
+        default: ''
+      java-version:
+        description: 'Java version to use'
+        required: false
+        type: string
+        default: '21'
+      java-distribution:
+        description: 'Java distribution'
+        required: false
+        type: string
+        default: 'temurin'
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+
+jobs:
+  analyze:
+    name: CodeQL (${{ inputs.languages }})
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java and Gradle
+        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
+        with:
+          java-version: ${{ inputs.java-version }}
+          java-distribution: ${{ inputs.java-distribution }}
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ inputs.languages }}
+
+      - name: Build for CodeQL
+        run: ./gradlew ${{ inputs.build-tasks }} --no-daemon ${{ inputs.gradle-args }}
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ inputs.languages }}"

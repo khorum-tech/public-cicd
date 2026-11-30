@@ -9,7 +9,7 @@ Detect file changes between branches using include/exclude patterns.
 ```yaml
 jobs:
   check-backend:
-    uses: violabs/public-cicd/.github/workflows/check-changes.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/check-changes.yml@main
     with:
       mode: exclude
       exclude-patterns: '^(frontend/|docs/)'
@@ -64,7 +64,7 @@ Build and push Docker images to a container registry.
 ```yaml
 jobs:
   docker:
-    uses: violabs/public-cicd/.github/workflows/docker-build-push.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/docker-build-push.yml@main
     with:
       image-name: 'username/my-app'
       registry: 'docker.io'
@@ -114,7 +114,7 @@ Deploy to DigitalOcean droplets via SSH using Docker Compose.
 ```yaml
 jobs:
   deploy:
-    uses: violabs/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
     with:
       remote-directory: '~/app'
       compose-file: 'docker-compose.prod.yml'
@@ -156,7 +156,7 @@ Bump semantic version and commit the change.
 ```yaml
 jobs:
   bump:
-    uses: violabs/public-cicd/.github/workflows/version-bump.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/version-bump.yml@main
     with:
       version-file: 'VERSION'
       bump-type: 'patch'
@@ -174,6 +174,8 @@ jobs:
 | `commit-message` | `'chore: bump version to {version} [skip ci]'` | Commit message (`{version}` replaced) |
 | `git-user-name` | `'github-actions[bot]'` | Git user name |
 | `git-user-email` | `'github-actions[bot]@users.noreply.github.com'` | Git user email |
+| `ref` | `''` | Branch to check out and push to, e.g. `main` (needed when called from a tag push) |
+| `only-if-version` | `''` | Only bump when the file holds this version, otherwise skip with a warning |
 | `runs-on` | `'ubuntu-latest'` | Runner |
 
 ### Secrets
@@ -187,7 +189,8 @@ jobs:
 | Output | Description |
 |--------|-------------|
 | `old-version` | Version before bump |
-| `new-version` | Version after bump |
+| `new-version` | Version after bump (empty when skipped) |
+| `bumped` | `'true'` when bumped and pushed, `'false'` when skipped |
 
 ---
 
@@ -200,7 +203,7 @@ jobs:
   notify:
     needs: [build, test, deploy]
     if: always()
-    uses: violabs/public-cicd/.github/workflows/notify-discord.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/notify-discord.yml@main
     with:
       workflow_name: ${{ github.workflow }}
       build_result: ${{ needs.build.result }}
@@ -263,7 +266,7 @@ on:
 
 jobs:
   check-changes:
-    uses: violabs/public-cicd/.github/workflows/check-changes.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/check-changes.yml@main
     with:
       mode: exclude
       exclude-patterns: '^(docs/|\.github/)'
@@ -271,7 +274,7 @@ jobs:
   build:
     needs: check-changes
     if: needs.check-changes.outputs.changed == 'true'
-    uses: violabs/public-cicd/.github/workflows/docker-build-push.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/docker-build-push.yml@main
     with:
       image-name: 'myuser/myapp'
     secrets:
@@ -280,7 +283,7 @@ jobs:
 
   deploy:
     needs: build
-    uses: violabs/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
     with:
       remote-directory: '~/myapp'
     secrets:
@@ -292,14 +295,14 @@ jobs:
 
   version-bump:
     needs: deploy
-    uses: violabs/public-cicd/.github/workflows/version-bump.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/version-bump.yml@main
     with:
       bump-type: 'patch'
 
   notify:
     needs: [build, deploy, version-bump]
     if: always()
-    uses: violabs/public-cicd/.github/workflows/notify-discord.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/notify-discord.yml@main
     with:
       workflow_name: ${{ github.workflow }}
       build_result: ${{ needs.build.result }}

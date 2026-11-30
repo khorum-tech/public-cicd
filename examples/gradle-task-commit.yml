@@ -11,7 +11,7 @@ on:
 jobs:
   # Example 1: Auto-format code with Spotless
   format:
-    uses: violabs/public-cicd/.github/workflows/gradle-task-commit.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-task-commit.yml@main
     with:
       gradle-task: spotlessApply
       commit-message: 'style: auto-format code [skip ci]'
@@ -20,7 +20,7 @@ jobs:
 
   # Example 2: Generate protobuf files
   # generate-protos:
-  #   uses: violabs/public-cicd/.github/workflows/gradle-task-commit.yml@main
+  #   uses: khorum-tech/public-cicd/.github/workflows/gradle-task-commit.yml@main
   #   with:
   #     gradle-task: generateProto
   #     commit-message: 'chore: regenerate protobuf files [skip ci]'
@@ -30,7 +30,7 @@ jobs:
 
   # Example 3: Check mode - fail if formatting changes are needed
   # format-check:
-  #   uses: violabs/public-cicd/.github/workflows/gradle-task-commit.yml@main
+  #   uses: khorum-tech/public-cicd/.github/workflows/gradle-task-commit.yml@main
   #   with:
   #     gradle-task: spotlessApply
   #     fail-on-changes: true

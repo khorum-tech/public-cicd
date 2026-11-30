@@ -1,0 +1,22 @@
+# Run by hand from the Actions tab to test the publishing setup without cutting a release.
+name: Publish
+run-name: Publish (${{ inputs.mode }}) by ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run: build and sign locally. snapshot: publish VERSION-SNAPSHOT. upload: send to the Central Portal without releasing.'
+        type: choice
+        options:
+          - dry-run
+          - snapshot
+          - upload
+        default: dry-run
+
+jobs:
+  publish:
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-maven-central-publish.yml@main
+    with:
+      mode: ${{ inputs.mode }}
+    secrets: inherit

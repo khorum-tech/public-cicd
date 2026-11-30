@@ -12,7 +12,7 @@ on:
 jobs:
   # Basic deployment with defaults
   deploy-simple:
-    uses: violabs/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
     secrets:
       DO_SSH_KEY: ${{ secrets.DO_SSH_KEY }}
       DO_HOST: ${{ secrets.DO_HOST }}
@@ -22,7 +22,7 @@ jobs:
 
   # Full deployment with all options
   deploy-full:
-    uses: violabs/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
     with:
       remote-directory: '~/myapp'
       compose-file: 'docker-compose.prod.yml'

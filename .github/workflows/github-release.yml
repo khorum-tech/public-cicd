@@ -1,0 +1,72 @@
+name: GitHub Release
+
+# Creates a GitHub release for a tag, with notes listing the commits since the previous v* tag.
+# Leaves an existing release (for example one made in the GitHub UI) alone.
+# The caller must grant `contents: write`.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Tag to release. Empty uses the tag that triggered the run.'
+        required: false
+        type: string
+        default: ''
+      tag-pattern:
+        description: 'Glob for earlier release tags, used to find the previous release'
+        required: false
+        type: string
+        default: 'v*'
+      extra-notes:
+        description: 'Text added after the commit list'
+        required: false
+        type: string
+        default: ''
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+    outputs:
+      created:
+        description: "'true' when a release was created, 'false' when one already existed"
+        value: ${{ jobs.release.outputs.created }}
+
+jobs:
+  release:
+    name: GitHub release
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      created: ${{ steps.create.outputs.created }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Create GitHub release
+        id: create
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG_PATTERN: ${{ inputs.tag-pattern }}
+          EXTRA_NOTES: ${{ inputs.extra-notes }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists; leaving it as is."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          PREV_TAG=$(git tag --list "$TAG_PATTERN" --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)
+          if [ -n "$PREV_TAG" ]; then
+            NOTES=$(git log "${PREV_TAG}..${TAG}" --pretty=format:"- %s" --no-merges)
+          else
+            NOTES=$(git log "$TAG" --pretty=format:"- %s" --no-merges -20)
+          fi
+          if [ -n "$EXTRA_NOTES" ]; then
+            NOTES="${NOTES}"$'\n\n'"${EXTRA_NOTES}"
+          fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes "${NOTES}"
+          echo "created=true" >> "$GITHUB_OUTPUT"

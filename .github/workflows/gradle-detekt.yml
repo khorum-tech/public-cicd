@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: violabs/public-cicd/.github/actions/setup-java-gradle@main
+      - uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
         with:
           java-distribution: ${{ inputs.java-distribution }}
           java-version: ${{ inputs.java-version }}

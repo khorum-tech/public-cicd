@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: violabs/public-cicd/.github/actions/setup-node@main
+      - uses: khorum-tech/public-cicd/.github/actions/setup-node@main
         with:
           node-version: ${{ inputs.node-version }}
           working-directory: ${{ inputs.working-directory }}
