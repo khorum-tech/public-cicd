@@ -9,7 +9,7 @@ Reference these workflows from your repository:
 ```yaml
 jobs:
   build:
-    uses: khorum-oss/public-cicd/.github/workflows/gradle-build.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-build.yml@main
     with:
       java-version: '21'
 ```
@@ -27,6 +27,17 @@ jobs:
 | [`gradle-detect-modules.yml`](.github/workflows/gradle-detect-modules.yml) | Detect changed modules for matrix builds |
 | [`gradle-detekt.yml`](.github/workflows/gradle-detekt.yml) | Detekt static analysis |
 | [`gradle-task-commit.yml`](.github/workflows/gradle-task-commit.yml) | Run task and commit changes to PR |
+| [`gradle-codeql.yml`](.github/workflows/gradle-codeql.yml) | CodeQL security analysis (Java/Kotlin) |
+| [`gradle-coverage-upload.yml`](.github/workflows/gradle-coverage-upload.yml) | Kover report to Codecov, optional SonarCloud scan |
+
+### Release and Publishing Workflows
+
+| Workflow | Description |
+|----------|-------------|
+| [`release-verify-tag.yml`](.github/workflows/release-verify-tag.yml) | Check a `vX.Y.Z` tag against the version file and `main` |
+| [`gradle-maven-central-publish.yml`](.github/workflows/gradle-maven-central-publish.yml) | Maven Central via vanniktech: dry-run, snapshot, upload, release |
+| [`gradle-plugin-portal-publish.yml`](.github/workflows/gradle-plugin-portal-publish.yml) | Gradle Plugin Portal: dry-run, validate, release |
+| [`github-release.yml`](.github/workflows/github-release.yml) | GitHub release with notes since the previous tag |
 
 ### Frontend Workflows
 
@@ -44,7 +55,7 @@ jobs:
 | [`check-changes.yml`](.github/workflows/check-changes.yml) | Detect file changes with patterns |
 | [`docker-build-push.yml`](.github/workflows/docker-build-push.yml) | Build and push Docker images |
 | [`deploy-digitalocean-ssh.yml`](.github/workflows/deploy-digitalocean-ssh.yml) | SSH deployment to DigitalOcean |
-| [`version-bump.yml`](.github/workflows/version-bump.yml) | Bump version and commit |
+| [`version-bump.yml`](.github/workflows/version-bump.yml) | Bump version and commit (to a set branch, optionally only if it matches a released version) |
 | [`notify-discord.yml`](.github/workflows/notify-discord.yml) | Discord notifications |
 
 ### Composite Actions
@@ -53,6 +64,7 @@ jobs:
 |--------|-------------|
 | [`setup-java-gradle`](.github/actions/setup-java-gradle/action.yml) | Setup Java, Gradle, and caching |
 | [`setup-node`](.github/actions/setup-node/action.yml) | Setup Node.js with npm caching |
+| [`setup-bun`](.github/actions/setup-bun/action.yml) | Setup Bun with caching |
 | [`check-path-changes`](.github/actions/check-path-changes/action.yml) | Check if specific paths changed |
 
 ## Documentation
@@ -60,6 +72,7 @@ jobs:
 - **[Gradle Workflows](docs/gradle-workflows.md)** - Build, test, and code quality workflows
 - **[Frontend Workflows](docs/frontend-workflows.md)** - Node.js, Bun, and Playwright testing
 - **[Infrastructure Workflows](docs/infrastructure-workflows.md)** - Docker, deployment, and utilities
+- **[Release Workflows](docs/release-workflows.md)** - Tag releases, Maven Central, Plugin Portal, CodeQL, coverage
 
 ## Examples
 
@@ -72,6 +85,8 @@ See the [`examples/`](examples/) directory for complete workflow examples:
 | [`gradle-task-commit.yml`](examples/gradle-task-commit.yml) | Auto-format and commit changes |
 | [`monorepo-selective.yml`](examples/monorepo-selective.yml) | Selective testing for monorepos |
 | [`deploy-complete.yml`](examples/deploy-complete.yml) | Full deployment pipeline |
+| [`release-maven-central.yml`](examples/release-maven-central.yml) | Tag release to Maven Central with GitHub release and version bump |
+| [`publish-manual.yml`](examples/publish-manual.yml) | By-hand publish trigger (dry-run, snapshot, upload) |
 | [`frontend-only.yml`](examples/frontend-only.yml) | Frontend-only project |
 
 ## Using Composite Actions
@@ -85,7 +100,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: khorum-oss/public-cicd/.github/actions/setup-java-gradle@main
+      - uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
         with:
           java-version: '21'
 

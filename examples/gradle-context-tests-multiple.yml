@@ -11,25 +11,25 @@ on:
 
 jobs:
   unit-tests:
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'Unit Tests'           # -> artifact: unit-tests-reports
       test-task: 'test'
 
   integration-tests:
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'Integration Tests'    # -> artifact: integration-tests-reports
       test-task: 'integrationTest'
 
   component-tests:
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'Component Tests'      # -> artifact: component-tests-reports
       test-task: 'testComponents'
 
   e2e-tests:
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'E2E Tests'            # -> artifact: e2e-tests-reports
       test-task: 'e2eTest'

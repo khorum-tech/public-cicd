@@ -9,7 +9,7 @@ Fast compilation check without running tests.
 ```yaml
 jobs:
   build:
-    uses: violabs/public-cicd/.github/workflows/gradle-build.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-build.yml@main
     with:
       java-version: '21'
       build-tasks: 'classes testClasses'
@@ -40,7 +40,7 @@ Run unit tests with optional Kover coverage reporting.
 ```yaml
 jobs:
   test:
-    uses: violabs/public-cicd/.github/workflows/gradle-unit-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-unit-tests.yml@main
     with:
       java-version: '21'
       coverage-enabled: true
@@ -78,7 +78,7 @@ Run integration/context tests (Spring Boot, database, etc.).
 ```yaml
 jobs:
   context-tests:
-    uses: violabs/public-cicd/.github/workflows/gradle-context-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-context-tests.yml@main
     with:
       test-name: 'Component Tests'
       test-task: 'testComponents'
@@ -109,12 +109,12 @@ Run tests across multiple modules in parallel.
 ```yaml
 jobs:
   detect:
-    uses: violabs/public-cicd/.github/workflows/gradle-detect-modules.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-detect-modules.yml@main
 
   test:
     needs: detect
     if: needs.detect.outputs.has-modules == 'true'
-    uses: violabs/public-cicd/.github/workflows/gradle-matrix-tests.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-matrix-tests.yml@main
     with:
       modules-json: ${{ needs.detect.outputs.matrix }}
       coverage-enabled: true
@@ -141,7 +141,7 @@ Detect changed modules for matrix testing. Requires a `detectChangedModules` Gra
 ```yaml
 jobs:
   detect:
-    uses: violabs/public-cicd/.github/workflows/gradle-detect-modules.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-detect-modules.yml@main
     with:
       java-version: '21'
 ```
@@ -162,7 +162,7 @@ Run Detekt static analysis.
 ```yaml
 jobs:
   detekt:
-    uses: violabs/public-cicd/.github/workflows/gradle-detekt.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-detekt.yml@main
     with:
       module: ':app'
       fallback-to-root: true
@@ -188,7 +188,7 @@ Run a Gradle task and commit any resulting changes back to the PR branch. Useful
 ```yaml
 jobs:
   format:
-    uses: violabs/public-cicd/.github/workflows/gradle-task-commit.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-task-commit.yml@main
     with:
       gradle-task: spotlessApply
       commit-message: 'style: auto-format code [skip ci]'
@@ -230,7 +230,7 @@ jobs:
 **Auto-format code:**
 ```yaml
 format:
-  uses: violabs/public-cicd/.github/workflows/gradle-task-commit.yml@main
+  uses: khorum-tech/public-cicd/.github/workflows/gradle-task-commit.yml@main
   with:
     gradle-task: spotlessApply
 ```
@@ -238,7 +238,7 @@ format:
 **Check mode (fail if formatting needed):**
 ```yaml
 format-check:
-  uses: violabs/public-cicd/.github/workflows/gradle-task-commit.yml@main
+  uses: khorum-tech/public-cicd/.github/workflows/gradle-task-commit.yml@main
   with:
     gradle-task: spotlessApply
     fail-on-changes: true
@@ -247,7 +247,7 @@ format-check:
 **Generate protobuf files:**
 ```yaml
 generate:
-  uses: violabs/public-cicd/.github/workflows/gradle-task-commit.yml@main
+  uses: khorum-tech/public-cicd/.github/workflows/gradle-task-commit.yml@main
   with:
     gradle-task: generateProto
     paths-to-commit: 'src/main/generated'

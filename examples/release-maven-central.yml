@@ -1,0 +1,68 @@
+# Tag-driven release: push vX.Y.Z matching VERSION on main.
+# Checks run, the library goes to Maven Central (skipped with a warning until the secrets exist),
+# a GitHub release is created and VERSION on main is bumped to the next patch.
+name: Release
+run-name: Release ${{ github.ref_name }} by ${{ github.actor }}
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify-tag:
+    uses: khorum-tech/public-cicd/.github/workflows/release-verify-tag.yml@main
+
+  build-check:
+    needs: verify-tag
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-build.yml@main
+
+  detekt-check:
+    needs: build-check
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-detekt.yml@main
+
+  unit-tests:
+    needs: build-check
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-unit-tests.yml@main
+    with:
+      add-pr-coverage-comment: false
+
+  publish:
+    needs: [verify-tag, detekt-check, unit-tests]
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-maven-central-publish.yml@main
+    with:
+      mode: release
+    secrets: inherit
+
+  github-release:
+    needs: [verify-tag, publish]
+    permissions:
+      contents: write
+    uses: khorum-tech/public-cicd/.github/workflows/github-release.yml@main
+    with:
+      extra-notes: ${{ needs.publish.outputs.maven-central == 'skipped' && 'Not published to Maven Central (secrets not set up yet).' || '' }}
+
+  bump-version:
+    needs: [verify-tag, publish]
+    permissions:
+      contents: write
+    uses: khorum-tech/public-cicd/.github/workflows/version-bump.yml@main
+    with:
+      ref: main
+      only-if-version: ${{ needs.verify-tag.outputs.version }}
+      bump-type: patch
+
+  notify-discord:
+    needs: [verify-tag, publish, github-release, bump-version]
+    if: always()
+    uses: khorum-tech/public-cicd/.github/workflows/notify-discord.yml@main
+    with:
+      workflow_name: ${{ github.workflow }}
+      build_result: ${{ needs.publish.result == 'success' && 'success' || 'failure' }}
+      version: ${{ needs.verify-tag.outputs.version || '' }}
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.PUBLIC_RELEASE_DISCORD_WEBHOOK }}

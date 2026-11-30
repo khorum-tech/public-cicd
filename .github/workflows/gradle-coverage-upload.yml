@@ -1,0 +1,118 @@
+name: Gradle Coverage Upload
+
+# Generates a Kover XML report and uploads it to Codecov, and optionally runs a SonarCloud scan
+# (`./gradlew sonar`, which needs the org.sonarqube plugin in the build). A missing token skips
+# that upload with a warning instead of failing the run.
+#
+# Secrets (optional): CODECOV_TOKEN, SONAR_TOKEN
+
+on:
+  workflow_call:
+    inputs:
+      coverage-report-task:
+        description: 'Kover report task'
+        required: false
+        type: string
+        default: 'koverXmlReport'
+      report-path:
+        description: 'Path to the Kover XML report'
+        required: false
+        type: string
+        default: 'build/reports/kover/report.xml'
+      codecov-enabled:
+        description: 'Upload the report to Codecov'
+        required: false
+        type: boolean
+        default: true
+      sonar-enabled:
+        description: 'Run a SonarCloud scan after the report'
+        required: false
+        type: boolean
+        default: false
+      sonar-task:
+        description: 'Gradle task that runs the Sonar scan'
+        required: false
+        type: string
+        default: 'sonar'
+      gradle-args:
+        description: 'Additional Gradle arguments'
+        required: false
+        type: string
+        default: ''
+      ref:
+        description: 'Ref to check out. Empty uses the triggering ref.'
+        required: false
+        type: string
+        default: ''
+      java-version:
+        description: 'Java version to use'
+        required: false
+        type: string
+        default: '21'
+      java-distribution:
+        description: 'Java distribution'
+        required: false
+        type: string
+        default: 'temurin'
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+      SONAR_TOKEN:
+        required: false
+
+jobs:
+  coverage:
+    name: Coverage upload
+    runs-on: ${{ inputs.runs-on }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - name: Setup Java and Gradle
+        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
+        with:
+          java-version: ${{ inputs.java-version }}
+          java-distribution: ${{ inputs.java-distribution }}
+
+      - name: Generate Kover XML report
+        run: ./gradlew ${{ inputs.coverage-report-task }} --no-daemon ${{ inputs.gradle-args }}
+
+      - name: Check tokens
+        id: tokens
+        env:
+          HAS_CODECOV: ${{ secrets.CODECOV_TOKEN != '' }}
+          HAS_SONAR: ${{ secrets.SONAR_TOKEN != '' }}
+          CODECOV_ENABLED: ${{ inputs.codecov-enabled }}
+          SONAR_ENABLED: ${{ inputs.sonar-enabled }}
+        run: |
+          echo "codecov=$([ "$CODECOV_ENABLED" = true ] && [ "$HAS_CODECOV" = true ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "sonar=$([ "$SONAR_ENABLED" = true ] && [ "$HAS_SONAR" = true ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          if [ "$CODECOV_ENABLED" = true ] && [ "$HAS_CODECOV" != true ]; then
+            echo "::warning::CODECOV_TOKEN is not set; skipping the Codecov upload."
+          fi
+          if [ "$SONAR_ENABLED" = true ] && [ "$HAS_SONAR" != true ]; then
+            echo "::warning::SONAR_TOKEN is not set; skipping the SonarCloud scan."
+          fi
+
+      - name: Upload coverage to Codecov
+        if: steps.tokens.outputs.codecov == 'true'
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ inputs.report-path }}
+          fail_ci_if_error: false
+
+      - name: SonarCloud scan
+        if: steps.tokens.outputs.sonar == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: ./gradlew ${{ inputs.sonar-task }} --no-daemon ${{ inputs.gradle-args }}

@@ -9,7 +9,7 @@ Run unit tests with npm and optional coverage reporting.
 ```yaml
 jobs:
   test:
-    uses: violabs/public-cicd/.github/workflows/frontend-unit-tests-npm.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/frontend-unit-tests-npm.yml@main
     with:
       node-version: '22'
       working-directory: 'frontend'
@@ -38,7 +38,7 @@ Run unit tests with Bun package manager.
 ```yaml
 jobs:
   test:
-    uses: violabs/public-cicd/.github/workflows/frontend-unit-tests-bun.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/frontend-unit-tests-bun.yml@main
     with:
       bun-version: 'latest'
       working-directory: 'frontend'
@@ -66,7 +66,7 @@ Run Playwright E2E tests with npm.
 ```yaml
 jobs:
   e2e:
-    uses: violabs/public-cicd/.github/workflows/frontend-e2e-tests-npm.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/frontend-e2e-tests-npm.yml@main
     with:
       node-version: '22'
       working-directory: 'frontend'
@@ -97,7 +97,7 @@ Run Playwright E2E tests with Bun.
 ```yaml
 jobs:
   e2e:
-    uses: violabs/public-cicd/.github/workflows/frontend-e2e-tests-bun.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/frontend-e2e-tests-bun.yml@main
     with:
       bun-version: 'latest'
       working-directory: 'frontend'
@@ -132,14 +132,14 @@ on:
 
 jobs:
   unit-tests:
-    uses: violabs/public-cicd/.github/workflows/frontend-unit-tests-npm.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/frontend-unit-tests-npm.yml@main
     with:
       node-version: '22'
       working-directory: 'frontend'
       test-command: 'npm run test:coverage'
 
   e2e-tests:
-    uses: violabs/public-cicd/.github/workflows/frontend-e2e-tests-npm.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/frontend-e2e-tests-npm.yml@main
     with:
       node-version: '22'
       working-directory: 'frontend'

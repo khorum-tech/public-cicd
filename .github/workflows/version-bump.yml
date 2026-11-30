@@ -28,6 +28,16 @@ on:
         required: false
         type: string
         default: 'github-actions[bot]@users.noreply.github.com'
+      ref:
+        description: 'Branch to check out, bump and push to (e.g. main). Empty uses the triggering ref. Set this when calling from a tag push, where the triggering ref is a tag.'
+        required: false
+        type: string
+        default: ''
+      only-if-version:
+        description: 'Only bump when the version file currently holds this version (e.g. the version just released). Otherwise skip with a warning. Empty always bumps.'
+        required: false
+        type: string
+        default: ''
       runs-on:
         description: 'Runner to use'
         required: false
@@ -38,8 +48,11 @@ on:
         description: 'Version before bump'
         value: ${{ jobs.bump.outputs.old_version }}
       new-version:
-        description: 'Version after bump'
+        description: 'Version after bump (empty when skipped)'
         value: ${{ jobs.bump.outputs.new_version }}
+      bumped:
+        description: "'true' when the version was bumped and pushed, 'false' when skipped"
+        value: ${{ jobs.bump.outputs.bumped }}
     secrets:
       GIT_TOKEN:
         description: 'Token for pushing (defaults to GITHUB_TOKEN if not provided)'
@@ -52,28 +65,38 @@ jobs:
     outputs:
       old_version: ${{ steps.bump.outputs.old_version }}
       new_version: ${{ steps.bump.outputs.new_version }}
+      bumped: ${{ steps.bump.outputs.bumped }}
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
           token: ${{ secrets.GIT_TOKEN || github.token }}
+          ref: ${{ inputs.ref }}
           fetch-depth: 0
 
       - name: Bump version
         id: bump
         env:
           BUMP_TYPE: ${{ inputs.bump-type }}
+          VERSION_FILE: ${{ inputs.version-file }}
+          ONLY_IF: ${{ inputs.only-if-version }}
         run: |
           set -e
 
-          if [ ! -f "${{ inputs.version-file }}" ]; then
-            echo "::error::Version file not found: ${{ inputs.version-file }}"
+          if [ ! -f "$VERSION_FILE" ]; then
+            echo "::error::Version file not found: $VERSION_FILE"
             exit 1
           fi
 
-          VERSION=$(cat "${{ inputs.version-file }}")
+          VERSION=$(tr -d '[:space:]' < "$VERSION_FILE")
           echo "old_version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          if [ -n "$ONLY_IF" ] && [ "$VERSION" != "$ONLY_IF" ]; then
+            echo "::warning::$VERSION_FILE holds $VERSION, not $ONLY_IF; leaving it alone."
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           # Parse version components
           IFS='.' read -ra PARTS <<< "$VERSION"
@@ -101,12 +124,16 @@ jobs:
           esac
 
           NEW_VERSION="$MAJOR.$MINOR.$PATCH"
-          echo "$NEW_VERSION" > "${{ inputs.version-file }}"
+          echo "$NEW_VERSION" > "$VERSION_FILE"
           echo "new_version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
-          echo "Bumped version from $VERSION to $NEW_VERSION"
+          echo "bumped=true" >> "$GITHUB_OUTPUT"
+          echo "Bumped $VERSION_FILE from $VERSION to $NEW_VERSION" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit and push
+        if: steps.bump.outputs.bumped == 'true'
         env:
+          VERSION_FILE: ${{ inputs.version-file }}
+          TARGET_REF: ${{ inputs.ref }}
           NEW_VERSION: ${{ steps.bump.outputs.new_version }}
           COMMIT_TEMPLATE: ${{ inputs.commit-message }}
         run: |
@@ -117,6 +144,10 @@ jobs:
           # Replace {version} placeholder in commit message
           COMMIT_MSG="${COMMIT_TEMPLATE//\{version\}/$NEW_VERSION}"
 
-          git add "${{ inputs.version-file }}"
+          git add "$VERSION_FILE"
           git commit -m "$COMMIT_MSG"
-          git push
+          if [ -n "$TARGET_REF" ]; then
+            git push origin "HEAD:$TARGET_REF"
+          else
+            git push
+          fi

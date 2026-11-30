@@ -1,0 +1,202 @@
+# Release and Publishing Workflows
+
+Reusable workflows for tag-driven releases of Gradle projects: verify the tag, publish to Maven
+Central or the Gradle Plugin Portal, create the GitHub release, then bump the version on `main`.
+Also CodeQL and coverage uploads, which these projects usually run alongside.
+
+The release flow they are built for:
+
+1. `VERSION` (or another version file) on `main` holds the next version, e.g. `1.0.0`.
+2. Push a tag matching it on `main`: `git tag v1.0.0 origin/main && git push origin v1.0.0`.
+3. The release workflow checks the tag, runs the checks, publishes, creates the GitHub release
+   and bumps `VERSION` on `main` to the next patch (or minor).
+
+Publishing works before any accounts exist: the `dry-run` modes need no secrets, and a `release`
+without the publishing secrets skips that step with a warning so the rest still runs.
+
+See [`examples/release-maven-central.yml`](../examples/release-maven-central.yml) for a full
+release workflow and [`examples/publish-manual.yml`](../examples/publish-manual.yml) for a
+by-hand publish trigger.
+
+---
+
+## release-verify-tag.yml
+
+Fails unless the tag looks like `v1.2.3`, matches the version file at the tagged commit, and sits
+on the release branch.
+
+```yaml
+jobs:
+  verify-tag:
+    uses: khorum-tech/public-cicd/.github/workflows/release-verify-tag.yml@main
+    with:
+      version-file: VERSION
+```
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `version-file` | `'VERSION'` | File holding a plain `X.Y.Z` version |
+| `release-branch` | `'main'` | Branch the tagged commit must be on (empty skips) |
+| `tag` | `''` | Tag to check (defaults to the triggering tag) |
+
+| Output | Description |
+|--------|-------------|
+| `version` | Version without the `v`, e.g. `1.2.3` |
+| `tag` | The tag, e.g. `v1.2.3` |
+
+---
+
+## gradle-maven-central-publish.yml
+
+Publishes through the Central Portal with the `com.vanniktech.maven.publish` plugin.
+
+| Mode | What it does | Needs |
+|------|--------------|-------|
+| `dry-run` | Builds jars, sources, javadoc and POM into a local repo and attaches them to the run | Nothing (signs if `GPG_SIGNING_KEY` is set) |
+| `snapshot` | `publishToMavenCentral` with `snapshot-gradle-args` (default `-Psnapshot=true`) | Central token; SNAPSHOTs enabled for the namespace |
+| `upload` | `publishToMavenCentral`: uploads a deployment without releasing it | Central token, signing key |
+| `release` | `publishAndReleaseToMavenCentral` | Central token, signing key (skips with a warning without the token) |
+
+```yaml
+jobs:
+  publish:
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-maven-central-publish.yml@main
+    with:
+      mode: release
+      module: ':app'        # optional, for a multi-project build
+    secrets: inherit
+```
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `mode` | (required) | `dry-run`, `snapshot`, `upload` or `release` |
+| `module` | `''` | Gradle project to publish, e.g. `:app` |
+| `version-file` | `'VERSION'` | Shown in the run summary |
+| `snapshot-gradle-args` | `'-Psnapshot=true'` | Arguments that make the build add `-SNAPSHOT` |
+| `gradle-args` | `''` | Extra Gradle arguments |
+| `require-secrets` | `false` | Fail a `release` without the Central token instead of skipping |
+| `ref` | `''` | Ref to check out |
+| `java-version` | `'21'` | Java version |
+
+Secrets: `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `GPG_SIGNING_KEY`,
+`GPG_SIGNING_PASSWORD` (all optional; each mode checks what it needs).
+
+| Output | Description |
+|--------|-------------|
+| `maven-central` | `published`, `uploaded`, `snapshot`, `skipped` or `dry-run` |
+| `version` | Version from the version file |
+
+---
+
+## gradle-plugin-portal-publish.yml
+
+Publishes a Gradle plugin with `com.gradle.plugin-publish`.
+
+| Mode | What it does | Needs |
+|------|--------------|-------|
+| `dry-run` | Builds the plugin jar, POM and plugin marker into a local repo and attaches them | Nothing |
+| `validate` | `publishPlugins --validate-only` | Portal keys |
+| `release` | `publishPlugins` | Portal keys (skips with a warning without them) |
+
+```yaml
+jobs:
+  publish:
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-plugin-portal-publish.yml@main
+    with:
+      mode: release
+    secrets: inherit
+```
+
+Inputs match `gradle-maven-central-publish.yml` except there is no `snapshot-gradle-args`.
+Secrets: `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`, `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSWORD`.
+Output: `plugin-portal` (`published`, `validated`, `skipped` or `dry-run`) and `version`.
+
+---
+
+## github-release.yml
+
+Creates a GitHub release for the tag, with the commits since the previous `v*` tag as notes.
+Leaves an existing release alone. The calling job must grant `contents: write`.
+
+```yaml
+jobs:
+  github-release:
+    needs: [verify-tag, publish]
+    permissions:
+      contents: write
+    uses: khorum-tech/public-cicd/.github/workflows/github-release.yml@main
+    with:
+      extra-notes: ${{ needs.publish.outputs.maven-central == 'skipped' && 'Not published to Maven Central.' || '' }}
+```
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `tag` | `''` | Tag to release (defaults to the triggering tag) |
+| `tag-pattern` | `'v*'` | Glob used to find the previous release |
+| `extra-notes` | `''` | Text added after the commit list |
+
+---
+
+## version-bump.yml (release use)
+
+See [infrastructure-workflows.md](infrastructure-workflows.md#version-bumpyml) for all inputs.
+After a tag release, set `ref` (a tag push has no branch to push to) and `only-if-version` (so
+nothing is bumped if `main` already moved on). The calling job must grant `contents: write`.
+
+```yaml
+jobs:
+  bump-version:
+    needs: [verify-tag, publish]
+    permissions:
+      contents: write
+    uses: khorum-tech/public-cicd/.github/workflows/version-bump.yml@main
+    with:
+      ref: main
+      only-if-version: ${{ needs.verify-tag.outputs.version }}
+      bump-type: patch
+```
+
+---
+
+## gradle-codeql.yml
+
+CodeQL for Java/Kotlin. The calling job must grant `security-events: write`, `contents: read`
+and `actions: read`.
+
+```yaml
+jobs:
+  codeql:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-codeql.yml@main
+```
+
+Inputs: `languages` (`'java-kotlin'`), `build-tasks` (`'classes testClasses'`), `gradle-args`,
+`java-version`.
+
+---
+
+## gradle-coverage-upload.yml
+
+Generates the Kover XML report, uploads it to Codecov and optionally runs a SonarCloud scan.
+A missing `CODECOV_TOKEN` or `SONAR_TOKEN` skips that upload with a warning.
+
+```yaml
+jobs:
+  coverage:
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-coverage-upload.yml@main
+    with:
+      sonar-enabled: true
+    secrets: inherit
+```
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `coverage-report-task` | `'koverXmlReport'` | Kover task |
+| `report-path` | `'build/reports/kover/report.xml'` | Report to upload |
+| `codecov-enabled` | `true` | Upload to Codecov |
+| `sonar-enabled` | `false` | Run `./gradlew sonar` (needs the `org.sonarqube` plugin) |
+| `sonar-task` | `'sonar'` | Sonar task |
+| `ref` | `''` | Ref to check out (e.g. `main` for a baseline) |

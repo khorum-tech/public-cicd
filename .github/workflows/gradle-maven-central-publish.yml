@@ -1,0 +1,233 @@
+name: Gradle Maven Central Publish
+
+# Publishes a Gradle project to Maven Central through the Central Portal, using the
+# com.vanniktech.maven.publish plugin (tasks publishToMavenCentral and
+# publishAndReleaseToMavenCentral). Modes:
+#   dry-run   Builds jars, sources, javadoc and POM into a throwaway local Maven repo and attaches
+#             them to the run. Signs when GPG_SIGNING_KEY is set. Needs no Sonatype account, so it
+#             also works as a PR check.
+#   snapshot  Publishes a snapshot to the Central Portal snapshot repository. The build decides the
+#             -SNAPSHOT suffix; by default this passes -Psnapshot=true (see snapshot-gradle-args).
+#             Needs the Central token and SNAPSHOTs enabled for the namespace.
+#   upload    Uploads a deployment WITHOUT releasing it, to check under Deployments on
+#             central.sonatype.com. Needs the Central token and a signing key.
+#   release   Uploads and releases. Without the Central token it skips with a warning (unless
+#             require-secrets is true), so a tag release can still finish before Central is set up.
+#
+# Secrets (all optional here; each mode checks what it needs):
+#   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD  Central Portal user token
+#   GPG_SIGNING_KEY, GPG_SIGNING_PASSWORD           In-memory signing key (ASCII-armored)
+# Pass them with `secrets: inherit` or map them by name.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: 'dry-run, snapshot, upload or release'
+        required: true
+        type: string
+      module:
+        description: 'Gradle project to publish (e.g. ":app"). Empty publishes from the root.'
+        required: false
+        type: string
+        default: ''
+      version-file:
+        description: 'Path to the version file, shown in the run summary'
+        required: false
+        type: string
+        default: 'VERSION'
+      snapshot-gradle-args:
+        description: 'Gradle arguments that make the build publish a -SNAPSHOT version'
+        required: false
+        type: string
+        default: '-Psnapshot=true'
+      gradle-args:
+        description: 'Additional Gradle arguments for every mode'
+        required: false
+        type: string
+        default: ''
+      require-secrets:
+        description: 'Fail a release instead of skipping it when the Central token is missing'
+        required: false
+        type: boolean
+        default: false
+      java-version:
+        description: 'Java version to use'
+        required: false
+        type: string
+        default: '21'
+      java-distribution:
+        description: 'Java distribution'
+        required: false
+        type: string
+        default: 'temurin'
+      ref:
+        description: 'Ref to check out. Empty uses the triggering ref.'
+        required: false
+        type: string
+        default: ''
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+    outputs:
+      maven-central:
+        description: 'published, uploaded, snapshot, skipped or dry-run'
+        value: ${{ jobs.publish.outputs.maven-central }}
+      version:
+        description: 'Version read from the version file'
+        value: ${{ jobs.publish.outputs.version }}
+    secrets:
+      MAVEN_CENTRAL_USERNAME:
+        required: false
+      MAVEN_CENTRAL_PASSWORD:
+        required: false
+      GPG_SIGNING_KEY:
+        required: false
+      GPG_SIGNING_PASSWORD:
+        required: false
+
+jobs:
+  publish:
+    name: Maven Central (${{ inputs.mode }})
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      maven-central: ${{ steps.result.outputs.maven-central }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Check publishing secrets
+        id: check
+        env:
+          MODE: ${{ inputs.mode }}
+          VERSION_FILE: ${{ inputs.version-file }}
+          REQUIRE_SECRETS: ${{ inputs.require-secrets }}
+          HAS_CENTRAL: ${{ secrets.MAVEN_CENTRAL_USERNAME != '' && secrets.MAVEN_CENTRAL_PASSWORD != '' }}
+          HAS_SIGNING: ${{ secrets.GPG_SIGNING_KEY != '' }}
+        run: |
+          set -euo pipefail
+          VERSION=""
+          if [ -f "$VERSION_FILE" ]; then
+            VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Maven Central ($MODE) of ${VERSION:-unknown version}"
+            echo "- Central token (MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD): $([ "$HAS_CENTRAL" = true ] && echo set || echo missing)"
+            echo "- Signing key (GPG_SIGNING_KEY): $([ "$HAS_SIGNING" = true ] && echo set || echo missing)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          case "$MODE" in
+            dry-run)
+              if [ "$HAS_SIGNING" != true ]; then
+                echo "::notice::GPG_SIGNING_KEY is not set, so the dry run builds unsigned files."
+              fi
+              ;;
+            snapshot)
+              if [ "$HAS_CENTRAL" != true ]; then
+                echo "::error::MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD are not set. Add a Central Portal user token as repo or org secrets first."
+                exit 1
+              fi
+              ;;
+            upload|release)
+              if [ "$HAS_CENTRAL" != true ]; then
+                if [ "$MODE" = release ] && [ "$REQUIRE_SECRETS" != true ]; then
+                  echo "::warning::MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD are not set, so this release skips Maven Central."
+                  echo "- **Maven Central skipped:** add the Central Portal user token as secrets to publish." >> "$GITHUB_STEP_SUMMARY"
+                  echo "run=skip" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+                echo "::error::MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD are not set. Add a Central Portal user token as repo or org secrets, or use dry-run until then."
+                exit 1
+              fi
+              if [ "$HAS_SIGNING" != true ]; then
+                echo "::error::GPG_SIGNING_KEY is not set. Maven Central refuses unsigned artifacts."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::Unknown mode '$MODE' (expected dry-run, snapshot, upload or release)."
+              exit 1
+              ;;
+          esac
+          echo "run=$MODE" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java and Gradle
+        if: steps.check.outputs.run != 'skip'
+        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
+        with:
+          java-version: ${{ inputs.java-version }}
+          java-distribution: ${{ inputs.java-distribution }}
+
+      - name: Publish
+        if: steps.check.outputs.run != 'skip'
+        env:
+          RUN: ${{ steps.check.outputs.run }}
+          MODULE: ${{ inputs.module }}
+          SNAPSHOT_ARGS: ${{ inputs.snapshot-gradle-args }}
+          EXTRA_ARGS: ${{ inputs.gradle-args }}
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.GPG_SIGNING_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          PREFIX=""
+          if [ -n "$MODULE" ] && [ "$MODULE" != ":" ]; then
+            PREFIX="${MODULE}:"
+          fi
+          COMMON=(--no-daemon --no-configuration-cache)
+          # shellcheck disable=SC2206
+          EXTRA=($EXTRA_ARGS)
+          case "$RUN" in
+            dry-run)
+              ./gradlew "${PREFIX}publishToMavenLocal" -Dmaven.repo.local="$RUNNER_TEMP/m2" "${COMMON[@]}" "${EXTRA[@]}"
+              {
+                echo ""
+                echo "Files a release would upload:"
+                echo '```'
+                (cd "$RUNNER_TEMP/m2" && find . -type f | sort)
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            snapshot)
+              # shellcheck disable=SC2206
+              SNAP=($SNAPSHOT_ARGS)
+              ./gradlew "${PREFIX}publishToMavenCentral" "${SNAP[@]}" "${COMMON[@]}" "${EXTRA[@]}"
+              echo "- Published a snapshot. Snapshots stay in the snapshot repository for 90 days." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            upload)
+              ./gradlew "${PREFIX}publishToMavenCentral" "${COMMON[@]}" "${EXTRA[@]}"
+              echo "- Uploaded. Open Deployments on central.sonatype.com to check it, then Drop or Publish it." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            release)
+              ./gradlew "${PREFIX}publishAndReleaseToMavenCentral" "${COMMON[@]}" "${EXTRA[@]}"
+              echo "- Released to Maven Central." >> "$GITHUB_STEP_SUMMARY"
+              ;;
+          esac
+
+      - name: Attach dry-run files
+        if: steps.check.outputs.run == 'dry-run'
+        uses: actions/upload-artifact@v4
+        with:
+          name: maven-dry-run-${{ steps.check.outputs.version || github.run_number }}
+          path: ${{ runner.temp }}/m2
+          retention-days: 7
+
+      - name: Result
+        id: result
+        env:
+          RUN: ${{ steps.check.outputs.run }}
+        run: |
+          case "$RUN" in
+            release)  echo "maven-central=published" >> "$GITHUB_OUTPUT" ;;
+            upload)   echo "maven-central=uploaded" >> "$GITHUB_OUTPUT" ;;
+            snapshot) echo "maven-central=snapshot" >> "$GITHUB_OUTPUT" ;;
+            skip)     echo "maven-central=skipped" >> "$GITHUB_OUTPUT" ;;
+            *)        echo "maven-central=dry-run" >> "$GITHUB_OUTPUT" ;;
+          esac

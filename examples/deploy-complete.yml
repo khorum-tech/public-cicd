@@ -25,7 +25,7 @@ jobs:
   # Check if code changed (skip deploy for docs-only or CI-only changes)
   check-code-changes:
     name: Check Code Changes
-    uses: violabs/public-cicd/.github/workflows/check-changes.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/check-changes.yml@main
     with:
       mode: exclude
       exclude-patterns: '^(\.github/|docs/)'
@@ -35,7 +35,7 @@ jobs:
     name: Build Docker Image
     needs: check-code-changes
     if: needs.check-code-changes.outputs.changed == 'true'
-    uses: violabs/public-cicd/.github/workflows/docker-build-push.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/docker-build-push.yml@main
     with:
       image-name: 'myusername/myapp'  # Full image name: username/repo
       # registry: 'docker.io'         # Default, change for ghcr.io etc.
@@ -54,7 +54,7 @@ jobs:
     name: Deploy to DigitalOcean
     needs: [check-code-changes, build-and-push]
     if: needs.check-code-changes.outputs.changed == 'true'
-    uses: violabs/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/deploy-digitalocean-ssh.yml@main
     with:
       remote-directory: '~/myapp'
       compose-file: 'docker-compose.yml'
@@ -75,7 +75,7 @@ jobs:
       needs.check-code-changes.outputs.changed == 'true' &&
       needs.deploy.result == 'success' &&
       github.event.inputs.skip_version_bump != 'true'
-    uses: violabs/public-cicd/.github/workflows/version-bump.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/version-bump.yml@main
     with:
       version-file: 'VERSION'
       bump-type: 'patch'
@@ -86,7 +86,7 @@ jobs:
     name: Notify Discord
     needs: [check-code-changes, build-and-push, deploy, version-bump]
     if: always()
-    uses: violabs/public-cicd/.github/workflows/notify-discord.yml@main
+    uses: khorum-tech/public-cicd/.github/workflows/notify-discord.yml@main
     with:
       workflow_name: ${{ github.workflow }}
       build_result: ${{ needs.build-and-push.result }}
