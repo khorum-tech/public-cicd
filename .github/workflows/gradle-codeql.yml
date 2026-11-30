@@ -43,7 +43,7 @@ jobs:
     runs-on: ${{ inputs.runs-on }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Java and Gradle
         uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
@@ -52,7 +52,7 @@ jobs:
           java-distribution: ${{ inputs.java-distribution }}
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
         with:
           languages: ${{ inputs.languages }}
 
@@ -60,6 +60,6 @@ jobs:
         run: ./gradlew ${{ inputs.build-tasks }} --no-daemon ${{ inputs.gradle-args }}
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
         with:
           category: "/language:${{ inputs.languages }}"

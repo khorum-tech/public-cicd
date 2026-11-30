@@ -87,7 +87,7 @@ jobs:
         module-namespace: ${{ fromJson(inputs.modules-json) }}
       fail-fast: ${{ inputs.fail-fast }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Java and Gradle
         uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
@@ -131,14 +131,14 @@ jobs:
 
       - name: Upload test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: unit-test-reports-${{ matrix.module-namespace.filename }}
           path: ${{ matrix.module-namespace.path }}/build/reports/tests/
 
       - name: Upload coverage report
         if: always() && inputs.coverage-enabled
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-reports-${{ matrix.module-namespace.filename }}
           path: ${{ matrix.module-namespace.path }}/build/reports/kover/
@@ -158,7 +158,7 @@ jobs:
 
       - name: Add coverage report to PR
         if: steps.check-coverage.outputs.exists == 'true' && inputs.add-pr-coverage-comment
-        uses: mi-kas/kover-report@v1.9
+        uses: mi-kas/kover-report@5f58465b6f395c8fa3adc2665e27250bad87de50 # v1.9
         with:
           path: ${{ steps.check-coverage.outputs.path }}
           token: ${{ github.token }}
