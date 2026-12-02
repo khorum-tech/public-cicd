@@ -82,6 +82,11 @@ on:
         required: false
         type: string
         default: ''
+      gradle_plugin_id:
+        description: 'Plugin id published to the Gradle Plugin Portal (e.g. org.khorum.oss.plugins.open.spektr). With version, adds the plugin id and a Plugin Portal link.'
+        required: false
+        type: string
+        default: ''
       failure_description:
         description: 'Description used when the run failed (replaces custom_description, which usually describes success)'
         required: false
@@ -148,6 +153,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           NEXT_VERSION: ${{ inputs.next_version }}
           MAVEN_COORDINATES: ${{ inputs.maven_coordinates }}
+          GRADLE_PLUGIN_ID: ${{ inputs.gradle_plugin_id }}
           BUILD_RESULT: ${{ inputs.build_result }}
           TEST_RESULT: ${{ inputs.test_result }}
           FRONTEND_RESULT: ${{ inputs.frontend_result }}
@@ -196,6 +202,10 @@ jobs:
               GROUP="${MAVEN_COORDINATES%%:*}"
               ARTIFACT="${MAVEN_COORDINATES#*:}"
               add_field "Maven Central" "[$ARTIFACT $VERSION](https://central.sonatype.com/artifact/$GROUP/$ARTIFACT/$VERSION)"
+            fi
+            if [[ -n "$GRADLE_PLUGIN_ID" ]]; then
+              add_field "Gradle plugin" "\`id(\"$GRADLE_PLUGIN_ID\") version \"$VERSION\"\`"
+              add_field "Plugin Portal" "[$GRADLE_PLUGIN_ID $VERSION](https://plugins.gradle.org/plugin/$GRADLE_PLUGIN_ID/$VERSION)"
             fi
             if [[ "$REF_TYPE" == "tag" ]]; then
               add_field "GitHub release" "[$REF_NAME]($SERVER_URL/$REPO/releases/tag/$REF_NAME)"
