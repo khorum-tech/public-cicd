@@ -232,8 +232,15 @@ jobs:
 | `version` | `''` | Current version |
 | `next_version` | `''` | Next version |
 | `custom_title` | `''` | Custom title override |
-| `custom_description` | `''` | Custom description override |
+| `custom_description` | `''` | Custom description override (used only when the run succeeded) |
+| `app_name` | repository name | Name shown in the title |
+| `maven_coordinates` | `''` | `groupId:artifactId`; with `version`, adds the full coordinates and a Maven Central link |
+| `failure_description` | `'The run failed. Open it for details.'` | Description when the run failed |
 | `runs-on` | `'ubuntu-latest'` | Runner |
+
+The title names the app and version (`Release: spektr-dsl v1.1.0`, or `Deploy: …` when `deploy_result`
+is set) and ends in `failed` when any result is `failure`. A successful run on a tag links the GitHub
+release, and every card links the commit and the workflow run.
 
 ### Secrets
 
