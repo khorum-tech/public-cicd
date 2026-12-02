@@ -1,0 +1,20 @@
+# Run by hand from the Actions tab to release the version in VERSION on main.
+# Creates the vX.Y.Z tag and GitHub release, then starts release.yml on that tag, which
+# publishes and bumps VERSION on main to the next patch.
+name: Create Release
+run-name: Create release by ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  create-release:
+    permissions:
+      contents: write
+      actions: write
+    uses: khorum-tech/public-cicd/.github/workflows/release-create.yml@main
+    with:
+      version-file: VERSION
+      publish-workflow: release.yml

@@ -34,6 +34,7 @@ jobs:
 
 | Workflow | Description |
 |----------|-------------|
+| [`release-create.yml`](.github/workflows/release-create.yml) | Run by hand: tag and release the version file (minus `-SNAPSHOT`), then start the publish workflow |
 | [`release-verify-tag.yml`](.github/workflows/release-verify-tag.yml) | Check a `vX.Y.Z` tag against the version file and `main` |
 | [`gradle-maven-central-publish.yml`](.github/workflows/gradle-maven-central-publish.yml) | Maven Central via vanniktech: dry-run, snapshot, upload, release |
 | [`gradle-plugin-portal-publish.yml`](.github/workflows/gradle-plugin-portal-publish.yml) | Gradle Plugin Portal: dry-run, validate, release |
@@ -85,7 +86,8 @@ See the [`examples/`](examples/) directory for complete workflow examples:
 | [`gradle-task-commit.yml`](examples/gradle-task-commit.yml) | Auto-format and commit changes |
 | [`monorepo-selective.yml`](examples/monorepo-selective.yml) | Selective testing for monorepos |
 | [`deploy-complete.yml`](examples/deploy-complete.yml) | Full deployment pipeline |
-| [`release-maven-central.yml`](examples/release-maven-central.yml) | Tag release to Maven Central with GitHub release and version bump |
+| [`create-release.yml`](examples/create-release.yml) | Button that tags and releases VERSION, then starts the release workflow |
+| [`release-maven-central.yml`](examples/release-maven-central.yml) | Publish a release to Maven Central, then bump the version |
 | [`publish-manual.yml`](examples/publish-manual.yml) | By-hand publish trigger (dry-run, snapshot, upload) |
 | [`frontend-only.yml`](examples/frontend-only.yml) | Frontend-only project |
 

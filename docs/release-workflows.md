@@ -1,29 +1,82 @@
 # Release and Publishing Workflows
 
-Reusable workflows for tag-driven releases of Gradle projects: verify the tag, publish to Maven
-Central or the Gradle Plugin Portal, create the GitHub release, then bump the version on `main`.
-Also CodeQL and coverage uploads, which these projects usually run alongside.
+Reusable workflows for releasing Gradle projects: create the release from the version file,
+verify the tag, publish to Maven Central or the Gradle Plugin Portal, then bump the version on
+`main`. Also CodeQL and coverage uploads, which these projects usually run alongside.
 
 The release flow they are built for:
 
-1. `VERSION` (or another version file) on `main` holds the next version, e.g. `1.0.0`.
-2. Push a tag matching it on `main`: `git tag v1.0.0 origin/main && git push origin v1.0.0`.
-3. The release workflow checks the tag, runs the checks, publishes, creates the GitHub release
-   and bumps `VERSION` on `main` to the next patch (or minor).
+1. `VERSION` (or another version file) on `main` holds the next version, e.g. `1.0.0`
+   (a trailing `-SNAPSHOT` is allowed and dropped for the release).
+2. Run the **Create Release** workflow by hand. It creates the `v1.0.0` tag and GitHub release
+   at the head of `main`, then starts the release workflow on that tag.
+3. The release workflow checks the tag, runs the checks, publishes and bumps `VERSION` on
+   `main` to the next patch (or minor). It also runs when a release is published in the GitHub UI.
+
+A release created with `GITHUB_TOKEN` does not fire `release` events in other workflows, so
+Create Release starts the release workflow itself through `workflow_dispatch`, which
+`GITHUB_TOKEN` is allowed to do. No extra token or GitHub App is needed.
 
 Publishing works before any accounts exist: the `dry-run` modes need no secrets, and a `release`
 without the publishing secrets skips that step with a warning so the rest still runs.
 
-See [`examples/release-maven-central.yml`](../examples/release-maven-central.yml) for a full
+See [`examples/create-release.yml`](../examples/create-release.yml) for the button,
+[`examples/release-maven-central.yml`](../examples/release-maven-central.yml) for a full
 release workflow and [`examples/publish-manual.yml`](../examples/publish-manual.yml) for a
 by-hand publish trigger.
 
 ---
 
+## release-create.yml
+
+Run from a `workflow_dispatch` caller. Reads the version file on the release branch, drops a
+trailing `-SNAPSHOT`, fails if the tag already exists, then creates the tag and GitHub release at
+the branch head with the commits since the previous release as notes. With `publish-workflow`
+set, it then starts that workflow on the new tag. The calling job must grant `contents: write`,
+plus `actions: write` when `publish-workflow` is set.
+
+```yaml
+on:
+  workflow_dispatch:
+
+jobs:
+  create-release:
+    permissions:
+      contents: write
+      actions: write
+    uses: khorum-tech/public-cicd/.github/workflows/release-create.yml@main
+    with:
+      publish-workflow: release.yml
+```
+
+The publish workflow should listen for both events:
+
+```yaml
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+```
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `version-file` | `'VERSION'` | File holding `X.Y.Z` or `X.Y.Z-SNAPSHOT` |
+| `release-branch` | `'main'` | Branch to release from |
+| `tag-pattern` | `'v*'` | Glob used to find the previous release |
+| `extra-notes` | `''` | Text added after the commit list |
+| `publish-workflow` | `''` | Workflow file to start on the new tag, e.g. `release.yml` |
+
+| Output | Description |
+|--------|-------------|
+| `version` | Released version, e.g. `1.2.3` |
+| `tag` | Created tag, e.g. `v1.2.3` |
+
+---
+
 ## release-verify-tag.yml
 
-Fails unless the tag looks like `v1.2.3`, matches the version file at the tagged commit, and sits
-on the release branch.
+Fails unless the tag looks like `v1.2.3`, matches the version file at the tagged commit (ignoring
+a trailing `-SNAPSHOT`), and sits on the release branch.
 
 ```yaml
 jobs:
@@ -35,7 +88,7 @@ jobs:
 
 | Input | Default | Description |
 |-------|---------|-------------|
-| `version-file` | `'VERSION'` | File holding a plain `X.Y.Z` version |
+| `version-file` | `'VERSION'` | File holding `X.Y.Z` or `X.Y.Z-SNAPSHOT` |
 | `release-branch` | `'main'` | Branch the tagged commit must be on (empty skips) |
 | `tag` | `''` | Tag to check (defaults to the triggering tag) |
 
@@ -140,8 +193,9 @@ jobs:
 ## version-bump.yml (release use)
 
 See [infrastructure-workflows.md](infrastructure-workflows.md#version-bumpyml) for all inputs.
-After a tag release, set `ref` (a tag push has no branch to push to) and `only-if-version` (so
-nothing is bumped if `main` already moved on). The calling job must grant `contents: write`.
+After a release, set `ref` (a release runs on the tag, which has no branch to push to) and
+`only-if-version` (so nothing is bumped if `main` already moved on). A `-SNAPSHOT` suffix in the
+file is kept: `1.2.3-SNAPSHOT` becomes `1.2.4-SNAPSHOT`. The calling job must grant `contents: write`.
 
 ```yaml
 jobs:

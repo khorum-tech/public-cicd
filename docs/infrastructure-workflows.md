@@ -169,7 +169,7 @@ jobs:
 
 | Input | Default | Description |
 |-------|---------|-------------|
-| `version-file` | `'VERSION'` | Path to VERSION file |
+| `version-file` | `'VERSION'` | Path to VERSION file (`X.Y.Z`; a `-SNAPSHOT` suffix is kept) |
 | `bump-type` | `'patch'` | Version component: `major`, `minor`, `patch` |
 | `commit-message` | `'chore: bump version to {version} [skip ci]'` | Commit message (`{version}` replaced) |
 | `git-user-name` | `'github-actions[bot]'` | Git user name |
