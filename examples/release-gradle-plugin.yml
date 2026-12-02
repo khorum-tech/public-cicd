@@ -1,0 +1,71 @@
+# Publishes a Gradle plugin release: runs when a GitHub release is published (from the GitHub UI)
+# and when create-release.yml starts it on the new tag. Checks run, the plugin goes to the Gradle
+# Plugin Portal (skipped with a warning until the Portal keys exist) and VERSION on main is
+# bumped to the next patch. The Portal reviews a new plugin id by hand the first time.
+name: Release
+run-name: Release ${{ github.ref_name }} by ${{ github.actor }}
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify-tag:
+    uses: khorum-tech/public-cicd/.github/workflows/release-verify-tag.yml@main
+
+  build-check:
+    needs: verify-tag
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-build.yml@main
+
+  detekt-check:
+    needs: build-check
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-detekt.yml@main
+
+  unit-tests:
+    needs: build-check
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-unit-tests.yml@main
+    with:
+      add-pr-coverage-comment: false
+
+  publish:
+    needs: [verify-tag, detekt-check, unit-tests]
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-plugin-portal-publish.yml@main
+    with:
+      mode: release
+    secrets: inherit
+
+  github-release:
+    needs: [verify-tag, publish]
+    permissions:
+      contents: write
+    uses: khorum-tech/public-cicd/.github/workflows/github-release.yml@main
+    with:
+      extra-notes: ${{ needs.publish.outputs.plugin-portal == 'skipped' && 'Not published to the Gradle Plugin Portal (secrets not set up yet).' || '' }}
+
+  bump-version:
+    needs: [verify-tag, publish]
+    permissions:
+      contents: write
+    uses: khorum-tech/public-cicd/.github/workflows/version-bump.yml@main
+    with:
+      ref: main
+      only-if-version: ${{ needs.verify-tag.outputs.version }}
+      bump-type: patch
+
+  notify-discord:
+    needs: [verify-tag, publish, github-release, bump-version]
+    if: always()
+    uses: khorum-tech/public-cicd/.github/workflows/notify-discord.yml@main
+    with:
+      workflow_name: ${{ github.workflow }}
+      build_result: ${{ needs.publish.result == 'success' && 'success' || 'failure' }}
+      version: ${{ needs.verify-tag.outputs.version || '' }}
+      gradle_plugin_id: org.example.my-plugin
+      custom_description: ${{ needs.publish.outputs.plugin-portal == 'published' && 'Released to the Gradle Plugin Portal' || 'Released on GitHub (Plugin Portal skipped)' }}
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.PUBLIC_RELEASE_DISCORD_WEBHOOK }}

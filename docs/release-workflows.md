@@ -23,7 +23,10 @@ without the publishing secrets skips that step with a warning so the rest still 
 See [`examples/create-release.yml`](../examples/create-release.yml) for the button,
 [`examples/release-maven-central.yml`](../examples/release-maven-central.yml) for a full
 release workflow and [`examples/publish-manual.yml`](../examples/publish-manual.yml) for a
-by-hand publish trigger.
+by-hand publish trigger. For a Gradle plugin, the same pair is
+[`examples/release-gradle-plugin.yml`](../examples/release-gradle-plugin.yml) and
+[`examples/publish-gradle-plugin-manual.yml`](../examples/publish-gradle-plugin-manual.yml);
+the Create Release button is the same.
 
 ---
 
@@ -163,6 +166,11 @@ jobs:
 Inputs match `gradle-maven-central-publish.yml` except there is no `snapshot-gradle-args`.
 Secrets: `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`, `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSWORD`.
 Output: `plugin-portal` (`published`, `validated`, `skipped` or `dry-run`) and `version`.
+
+The Portal has no snapshots and never lets a version be published twice, so use `dry-run` or
+`validate` to test, and let Create Release cut the real version. The first publish of a new plugin
+id waits for the Portal's manual review. Pass `gradle_plugin_id` to `notify-discord.yml` to put the
+plugin id and a Plugin Portal link on the release card.
 
 ---
 

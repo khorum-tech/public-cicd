@@ -235,6 +235,7 @@ jobs:
 | `custom_description` | `''` | Custom description override (used only when the run succeeded) |
 | `app_name` | repository name | Name shown in the title |
 | `maven_coordinates` | `''` | `groupId:artifactId`; with `version`, adds the full coordinates and a Maven Central link |
+| `gradle_plugin_id` | `''` | Gradle plugin id; with `version`, adds the `plugins {}` line and a Gradle Plugin Portal link |
 | `failure_description` | `'The run failed. Open it for details.'` | Description when the run failed |
 | `runs-on` | `'ubuntu-latest'` | Runner |
 

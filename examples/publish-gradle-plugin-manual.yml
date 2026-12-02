@@ -1,0 +1,22 @@
+# Run by hand from the Actions tab to test a Gradle plugin's publishing setup without cutting a
+# release. The Plugin Portal has no snapshots, so validate is the closest thing to a test publish.
+name: Publish
+run-name: Publish (${{ inputs.mode }}) by ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run: build and sign locally. validate: check against the Plugin Portal without publishing.'
+        type: choice
+        options:
+          - dry-run
+          - validate
+        default: dry-run
+
+jobs:
+  publish:
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-plugin-portal-publish.yml@main
+    with:
+      mode: ${{ inputs.mode }}
+    secrets: inherit

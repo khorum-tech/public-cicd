@@ -89,6 +89,8 @@ See the [`examples/`](examples/) directory for complete workflow examples:
 | [`create-release.yml`](examples/create-release.yml) | Button that tags and releases VERSION, then starts the release workflow |
 | [`release-maven-central.yml`](examples/release-maven-central.yml) | Publish a release to Maven Central, then bump the version |
 | [`publish-manual.yml`](examples/publish-manual.yml) | By-hand publish trigger (dry-run, snapshot, upload) |
+| [`release-gradle-plugin.yml`](examples/release-gradle-plugin.yml) | Publish a Gradle plugin release to the Plugin Portal, then bump the version |
+| [`publish-gradle-plugin-manual.yml`](examples/publish-gradle-plugin-manual.yml) | By-hand Gradle plugin publish trigger (dry-run, validate) |
 | [`frontend-only.yml`](examples/frontend-only.yml) | Frontend-only project |
 
 ## Using Composite Actions
