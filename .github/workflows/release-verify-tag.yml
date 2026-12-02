@@ -1,15 +1,15 @@
 name: Verify Release Tag
 
-# Checks that a pushed release tag is safe to release: it looks like v1.2.3, it matches the
-# version file at the tagged commit, and the tagged commit is on the release branch.
-# Call it first from a workflow triggered by `push: tags: ['v*']` and feed its `version`
-# output to the jobs after it.
+# Checks that a release tag is safe to release: it looks like v1.2.3, it matches the version
+# file at the tagged commit (a trailing -SNAPSHOT there is ignored), and the tagged commit is on
+# the release branch. Call it first from a workflow triggered by a published release, a tag push
+# or a workflow_dispatch on the tag, and feed its `version` output to the jobs after it.
 
 on:
   workflow_call:
     inputs:
       version-file:
-        description: 'Path to the version file holding a plain X.Y.Z version'
+        description: 'Path to the version file (X.Y.Z, optionally with -SNAPSHOT)'
         required: false
         type: string
         default: 'VERSION'
@@ -68,6 +68,7 @@ jobs:
             exit 1
           fi
           FILE_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
+          FILE_VERSION="${FILE_VERSION%-SNAPSHOT}"
           if [ "$VERSION" != "$FILE_VERSION" ]; then
             echo "::error::Tag $TAG does not match $VERSION_FILE ($FILE_VERSION) at the tagged commit. Tag v$FILE_VERSION instead."
             exit 1

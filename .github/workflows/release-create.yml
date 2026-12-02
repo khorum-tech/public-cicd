@@ -1,0 +1,130 @@
+name: Create Release
+
+# Run by hand (from a workflow_dispatch caller) to release what the version file on the release
+# branch says. Reads the version, drops a trailing -SNAPSHOT, checks that the tag is new, then
+# creates the vX.Y.Z tag and its GitHub release at the branch's current commit, with the commits
+# since the previous release as notes.
+#
+# A release created with GITHUB_TOKEN does not fire `release` events in other workflows, so when
+# `publish-workflow` is set this also starts that workflow (workflow_dispatch) on the new tag.
+# GITHUB_TOKEN may start workflow_dispatch runs. The publish workflow should listen for both
+# `release: published` (for releases made in the GitHub UI) and `workflow_dispatch`.
+#
+# The calling job must grant `contents: write`, plus `actions: write` when `publish-workflow`
+# is set.
+
+on:
+  workflow_call:
+    inputs:
+      version-file:
+        description: 'Path to the version file (X.Y.Z, optionally with -SNAPSHOT)'
+        required: false
+        type: string
+        default: 'VERSION'
+      release-branch:
+        description: 'Branch to release from'
+        required: false
+        type: string
+        default: 'main'
+      tag-pattern:
+        description: 'Glob for earlier release tags, used to find the previous release'
+        required: false
+        type: string
+        default: 'v*'
+      extra-notes:
+        description: 'Text added after the commit list'
+        required: false
+        type: string
+        default: ''
+      publish-workflow:
+        description: 'Workflow file in the calling repo to start on the new tag (e.g. release.yml). Empty starts nothing.'
+        required: false
+        type: string
+        default: ''
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+    outputs:
+      version:
+        description: 'Released version (e.g. 1.2.3)'
+        value: ${{ jobs.create.outputs.version }}
+      tag:
+        description: 'Created tag (e.g. v1.2.3)'
+        value: ${{ jobs.create.outputs.tag }}
+
+jobs:
+  create:
+    name: Create release
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Checkout release branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release-branch }}
+          fetch-depth: 0
+
+      - name: Read version
+        id: version
+        env:
+          VERSION_FILE: ${{ inputs.version-file }}
+        run: |
+          set -euo pipefail
+          if [ ! -f "$VERSION_FILE" ]; then
+            echo "::error::Version file not found: $VERSION_FILE"
+            exit 1
+          fi
+          RAW="$(tr -d '[:space:]' < "$VERSION_FILE")"
+          VERSION="${RAW%-SNAPSHOT}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$VERSION_FILE must hold X.Y.Z or X.Y.Z-SNAPSHOT (got '$RAW')."
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            echo "::error::Tag $TAG already exists. Bump $VERSION_FILE before releasing again."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Create tag and GitHub release
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.version.outputs.sha }}
+          TAG_PATTERN: ${{ inputs.tag-pattern }}
+          EXTRA_NOTES: ${{ inputs.extra-notes }}
+          BRANCH: ${{ inputs.release-branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          PREV_TAG=$(git tag --list "$TAG_PATTERN" --sort=-v:refname | head -n 1 || true)
+          if [ -n "$PREV_TAG" ]; then
+            NOTES=$(git log "${PREV_TAG}..${SHA}" --pretty=format:"- %s" --no-merges)
+          else
+            NOTES=$(git log "$SHA" --pretty=format:"- %s" --no-merges -20)
+          fi
+          if [ -n "$EXTRA_NOTES" ]; then
+            NOTES="${NOTES}"$'\n\n'"${EXTRA_NOTES}"
+          fi
+          gh release create "$TAG" --target "$SHA" --title "$TAG" --notes "${NOTES}"
+          {
+            echo "### Created $TAG"
+            echo "- From $BRANCH at \`${SHA:0:7}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start publish workflow
+        if: inputs.publish-workflow != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          WORKFLOW: ${{ inputs.publish-workflow }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/dispatches" -f ref="$TAG"
+          echo "- Started $WORKFLOW on $TAG" >> "$GITHUB_STEP_SUMMARY"
