@@ -72,6 +72,21 @@ on:
         required: false
         type: string
         default: ''
+      app_name:
+        description: 'Name shown in the title. Defaults to the calling repository name.'
+        required: false
+        type: string
+        default: ''
+      maven_coordinates:
+        description: 'groupId:artifactId of the published artifact (e.g. org.khorum.oss.spektr:spektr-dsl). With version, adds the full coordinates and a Maven Central link.'
+        required: false
+        type: string
+        default: ''
+      failure_description:
+        description: 'Description used when the run failed (replaces custom_description, which usually describes success)'
+        required: false
+        type: string
+        default: 'The run failed. Open it for details.'
       runs-on:
         description: 'Runner to use (string or JSON array for labels)'
         required: false
@@ -119,185 +134,120 @@ jobs:
             echo "color=3066993" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Build notification fields
-        id: fields
-        run: |
-          # Build dynamic fields based on what jobs were run
-          FIELDS='[
-            {
-              "name": "Branch",
-              "value": "`${{ github.ref }}`",
-              "inline": true
-            },
-            {
-              "name": "Author",
-              "value": "`${{ github.actor }}`",
-              "inline": true
-            },
-            {
-              "name": "Status",
-              "value": "`${{ steps.status.outputs.status }}`",
-              "inline": true
-            }'
-
-          # Add Version field if provided (for deploy workflows)
-          if [[ -n "${{ inputs.version }}" && "${{ inputs.version }}" != "" ]]; then
-            FIELDS+=',
-            {
-              "name": "Version",
-              "value": "`${{ inputs.version }}`",
-              "inline": true
-            }'
-          fi
-
-          # Add Next Version field if provided (for deploy workflows)
-          if [[ -n "${{ inputs.next_version }}" && "${{ inputs.next_version }}" != "" ]]; then
-            FIELDS+=',
-            {
-              "name": "Next Version",
-              "value": "`${{ inputs.next_version }}`",
-              "inline": true
-            }'
-          fi
-
-          # Add Build field if not skipped
-          if [[ "${{ inputs.build_result }}" != "skipped" ]]; then
-            FIELDS+=',
-            {
-              "name": "Build",
-              "value": "`${{ inputs.build_result }}`",
-              "inline": true
-            }'
-          fi
-
-          # Add Deploy field if not skipped
-          if [[ "${{ inputs.deploy_result }}" != "skipped" ]]; then
-            FIELDS+=',
-            {
-              "name": "Deploy",
-              "value": "`${{ inputs.deploy_result }}`",
-              "inline": true
-            }'
-          fi
-
-          # Add Tests field if not skipped
-          if [[ "${{ inputs.test_result }}" != "skipped" ]]; then
-            FIELDS+=',
-            {
-              "name": "Tests",
-              "value": "`${{ inputs.test_result }}`",
-              "inline": true
-            }'
-          fi
-
-          # Add Context Tests fields from JSON
-          CONTEXT_TESTS='${{ inputs.context_tests_json }}'
-          if [[ -n "$CONTEXT_TESTS" && "$CONTEXT_TESTS" != "{}" ]]; then
-            while IFS= read -r entry; do
-              name=$(echo "$entry" | jq -r '.key')
-              value=$(echo "$entry" | jq -r '.value')
-              if [[ "$value" != "skipped" && -n "$name" ]]; then
-                FIELDS+=",
-            {
-              \"name\": \"$name\",
-              \"value\": \"\`$value\`\",
-              \"inline\": true
-            }"
-              fi
-            done < <(echo "$CONTEXT_TESTS" | jq -c 'to_entries[]')
-          fi
-
-          # Add Frontend field if not skipped
-          if [[ "${{ inputs.frontend_result }}" != "skipped" ]]; then
-            FIELDS+=',
-            {
-              "name": "Frontend",
-              "value": "`${{ inputs.frontend_result }}`",
-              "inline": true
-            }'
-          fi
-
-          # Add E2E field if not skipped
-          if [[ "${{ inputs.e2e_result }}" != "skipped" ]]; then
-            FIELDS+=',
-            {
-              "name": "E2E",
-              "value": "`${{ inputs.e2e_result }}`",
-              "inline": true
-            }'
-          fi
-
-          # Add Detekt field if not skipped
-          if [[ "${{ inputs.detekt_result }}" != "skipped" ]]; then
-            FIELDS+=',
-            {
-              "name": "Detekt",
-              "value": "`${{ inputs.detekt_result }}`",
-              "inline": true
-            }'
-          fi
-
-          # Add Commit field
-          FIELDS+=',
-            {
-              "name": "Commit",
-              "value": "`${{ github.sha }}`",
-              "inline": true
-            }'
-
-          FIELDS+=']'
-
-          # Write to file to preserve formatting
-          echo "$FIELDS" > /tmp/fields.json
-
-      - name: Send notification to Discord
+      - name: Build and send notification
         env:
+          STATUS: ${{ steps.status.outputs.status }}
           COLOR_CODE: ${{ steps.status.outputs.color }}
           WORKFLOW_NAME: ${{ inputs.workflow_name }}
+          APP_NAME: ${{ inputs.app_name || github.event.repository.name }}
           PR_TITLE: ${{ inputs.pr_title }}
           PR_NUMBER: ${{ inputs.pr_number }}
           CUSTOM_TITLE: ${{ inputs.custom_title }}
           CUSTOM_DESCRIPTION: ${{ inputs.custom_description }}
+          FAILURE_DESCRIPTION: ${{ inputs.failure_description }}
           VERSION: ${{ inputs.version }}
+          NEXT_VERSION: ${{ inputs.next_version }}
+          MAVEN_COORDINATES: ${{ inputs.maven_coordinates }}
+          BUILD_RESULT: ${{ inputs.build_result }}
+          TEST_RESULT: ${{ inputs.test_result }}
+          FRONTEND_RESULT: ${{ inputs.frontend_result }}
+          E2E_RESULT: ${{ inputs.e2e_result }}
+          DETEKT_RESULT: ${{ inputs.detekt_result }}
+          DEPLOY_RESULT: ${{ inputs.deploy_result }}
+          CONTEXT_TESTS: ${{ inputs.context_tests_json }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          ACTOR: ${{ github.actor }}
+          SHA: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          SERVER_URL: ${{ github.server_url }}
+          RUN_ID: ${{ github.run_id }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
-          # Determine title based on inputs
-          if [[ -n "$CUSTOM_TITLE" && "$CUSTOM_TITLE" != "" ]]; then
+          FIELDS='[]'
+          add_field() {
+            FIELDS=$(jq -c --arg n "$1" --arg v "$2" '. + [{name: $n, value: $v, inline: true}]' <<<"$FIELDS")
+          }
+          add_result() {
+            if [[ -n "$2" && "$2" != "skipped" ]]; then add_field "$1" "\`$2\`"; fi
+          }
+
+          add_field "Ref" "\`$REF_NAME\`"
+          add_field "Author" "\`$ACTOR\`"
+          add_field "Status" "\`$STATUS\`"
+          if [[ -n "$VERSION" ]]; then add_field "Version" "\`$VERSION\`"; fi
+          if [[ -n "$NEXT_VERSION" ]]; then add_field "Next Version" "\`$NEXT_VERSION\`"; fi
+          add_result "Build" "$BUILD_RESULT"
+          add_result "Deploy" "$DEPLOY_RESULT"
+          add_result "Tests" "$TEST_RESULT"
+          if [[ -n "$CONTEXT_TESTS" && "$CONTEXT_TESTS" != "{}" ]]; then
+            while IFS=$'\t' read -r name value; do
+              add_result "$name" "$value"
+            done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<<"$CONTEXT_TESTS")
+          fi
+          add_result "Frontend" "$FRONTEND_RESULT"
+          add_result "E2E" "$E2E_RESULT"
+          add_result "Detekt" "$DETEKT_RESULT"
+
+          # Links for a successful versioned release
+          if [[ "$STATUS" == "success" && -n "$VERSION" ]]; then
+            if [[ -n "$MAVEN_COORDINATES" ]]; then
+              add_field "Maven" "\`$MAVEN_COORDINATES:$VERSION\`"
+              GROUP="${MAVEN_COORDINATES%%:*}"
+              ARTIFACT="${MAVEN_COORDINATES#*:}"
+              add_field "Maven Central" "[$ARTIFACT $VERSION](https://central.sonatype.com/artifact/$GROUP/$ARTIFACT/$VERSION)"
+            fi
+            if [[ "$REF_TYPE" == "tag" ]]; then
+              add_field "GitHub release" "[$REF_NAME]($SERVER_URL/$REPO/releases/tag/$REF_NAME)"
+            fi
+          fi
+          add_field "Commit" "[\`${SHA:0:7}\`]($SERVER_URL/$REPO/commit/$SHA)"
+
+          # Title
+          if [[ -n "$CUSTOM_TITLE" ]]; then
             TITLE="$CUSTOM_TITLE"
-          elif [[ -n "$PR_NUMBER" && "$PR_NUMBER" != "" ]]; then
+          elif [[ -n "$PR_NUMBER" ]]; then
             TITLE="PR #${PR_NUMBER}: ${PR_TITLE}"
-          elif [[ -n "$VERSION" && "$VERSION" != "" ]]; then
-            TITLE="Deploy: vaultara v${VERSION}"
+          elif [[ -n "$VERSION" && "$DEPLOY_RESULT" != "skipped" ]]; then
+            TITLE="Deploy: ${APP_NAME} v${VERSION}"
+          elif [[ -n "$VERSION" ]]; then
+            TITLE="Release: ${APP_NAME} v${VERSION}"
           else
-            TITLE="${WORKFLOW_NAME}"
+            TITLE="${WORKFLOW_NAME}: ${APP_NAME}"
+          fi
+          if [[ "$STATUS" == "failure" ]]; then
+            TITLE="${TITLE} failed"
           fi
 
-          # Determine description
-          if [[ -n "$CUSTOM_DESCRIPTION" && "$CUSTOM_DESCRIPTION" != "" ]]; then
+          # Description
+          if [[ "$STATUS" == "failure" ]]; then
+            DESCRIPTION="$FAILURE_DESCRIPTION"
+          elif [[ -n "$CUSTOM_DESCRIPTION" ]]; then
             DESCRIPTION="$CUSTOM_DESCRIPTION"
-          elif [[ -n "$VERSION" && "$VERSION" != "" ]]; then
-            DESCRIPTION="Docker image pushed to Docker Hub"
+          elif [[ -n "$VERSION" && "$DEPLOY_RESULT" != "skipped" ]]; then
+            DESCRIPTION="Deployed ${APP_NAME} v${VERSION}"
+          elif [[ -n "$VERSION" ]]; then
+            DESCRIPTION="Released ${APP_NAME} v${VERSION}"
           else
-            DESCRIPTION="Workflow \`${WORKFLOW_NAME}\` on \`${{ github.repository }}\`"
+            DESCRIPTION="Workflow \`${WORKFLOW_NAME}\` on \`${REPO}\`"
           fi
 
-          FIELDS=$(cat /tmp/fields.json)
+          PAYLOAD=$(jq -n \
+            --arg title "$TITLE" \
+            --arg description "$DESCRIPTION" \
+            --arg url "$SERVER_URL/$REPO/actions/runs/$RUN_ID" \
+            --argjson color "$COLOR_CODE" \
+            --argjson fields "$FIELDS" \
+            --arg timestamp "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{embeds: [{
+              title: $title,
+              description: $description,
+              url: $url,
+              color: $color,
+              fields: $fields,
+              footer: {text: "GitHub Actions", icon_url: "https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png"},
+              timestamp: $timestamp
+            }]}')
 
-          curl -X POST \
-          -H "Content-Type: application/json" \
-          -d '{
-            "embeds": [
-              {
-                "title": "'"$TITLE"'",
-                "description": "'"$DESCRIPTION"'",
-                "url": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
-                "color": '"$COLOR_CODE"',
-                "fields": '"$FIELDS"',
-                "footer": {
-                  "text": "GitHub Actions",
-                  "icon_url": "https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png"
-                },
-                "timestamp": "'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"
-              }
-            ]
-          }' \
-          ${{ secrets.DISCORD_WEBHOOK_URL }}
+          curl -sS --fail-with-body -X POST -H "Content-Type: application/json" \
+            -d "$PAYLOAD" "$DISCORD_WEBHOOK_URL"

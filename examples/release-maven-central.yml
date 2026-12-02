@@ -64,5 +64,7 @@ jobs:
       workflow_name: ${{ github.workflow }}
       build_result: ${{ needs.publish.result == 'success' && 'success' || 'failure' }}
       version: ${{ needs.verify-tag.outputs.version || '' }}
+      maven_coordinates: org.example:my-library
+      custom_description: ${{ needs.publish.outputs.maven-central == 'published' && 'Released to Maven Central' || 'Released on GitHub (Maven Central skipped)' }}
     secrets:
       DISCORD_WEBHOOK_URL: ${{ secrets.PUBLIC_RELEASE_DISCORD_WEBHOOK }}
