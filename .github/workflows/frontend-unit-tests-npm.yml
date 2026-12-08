@@ -51,7 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: khorum-tech/public-cicd/.github/actions/setup-node@main
+      - uses: khorum-tech/public-cicd/.github/actions/setup-node@eaccdf98275bb882330dad8891d85543f75bb03f # pinned; update together with the action
         with:
           node-version: ${{ inputs.node-version }}
           working-directory: ${{ inputs.working-directory }}
