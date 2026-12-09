@@ -61,6 +61,16 @@ on:
         required: false
         type: string
         default: ''
+      website-update:
+        description: 'After a release, set the new version on khorum.org for each published package that apps.yaml lists'
+        required: false
+        type: boolean
+        default: true
+      website-package:
+        description: 'Package names to update on khorum.org (e.g. org.khorum.oss.spektr), separated by spaces. Empty uses the plugin id of each published plugin marker.'
+        required: false
+        type: string
+        default: ''
       runs-on:
         description: 'Runner to use'
         required: false
@@ -73,6 +83,9 @@ on:
       version:
         description: 'Version read from the version file'
         value: ${{ jobs.publish.outputs.version }}
+      website-updated:
+        description: 'Package names whose version changed on khorum.org, separated by spaces'
+        value: ${{ jobs.website.outputs.updated }}
     secrets:
       GRADLE_PUBLISH_KEY:
         required: false
@@ -81,6 +94,8 @@ on:
       GPG_SIGNING_KEY:
         required: false
       GPG_SIGNING_PASSWORD:
+        required: false
+      VERSION_BOT_PRIVATE_KEY:
         required: false
 
 jobs:
@@ -91,6 +106,7 @@ jobs:
     outputs:
       plugin-portal: ${{ steps.result.outputs.plugin-portal }}
       version: ${{ steps.check.outputs.version }}
+      website-packages: ${{ steps.packages.outputs.names }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -190,6 +206,39 @@ jobs:
               ;;
           esac
 
+      - name: Find published packages
+        id: packages
+        if: steps.check.outputs.run == 'release' && inputs.website-update
+        env:
+          WEBSITE_PACKAGE: ${{ inputs.website-package }}
+        run: |
+          set -euo pipefail
+          if [ -n "$WEBSITE_PACKAGE" ]; then
+            names="$WEBSITE_PACKAGE"
+          else
+            names=$(python3 -I - <<'PY'
+          import glob
+          import xml.etree.ElementTree as ET
+
+          names = set()
+          for path in glob.glob("**/build/publications/*/pom-default.xml", recursive=True):
+              root = ET.parse(path).getroot()
+              ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
+              group = root.findtext(f"{ns}groupId") or root.findtext(f"{ns}parent/{ns}groupId")
+              artifact = root.findtext(f"{ns}artifactId")
+              if group and artifact:
+                  if artifact.endswith(".gradle.plugin"):
+                      names.add(group)  # a plugin marker's groupId is the plugin id
+          print(" ".join(sorted(names)))
+          PY
+          )
+          fi
+          names=$(echo "$names" | tr -s "[:space:]" " " | sed "s/^ //; s/ $//")
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+          if [ -z "$names" ]; then
+            echo "::notice::No published packages found for khorum.org; set website-package to name them."
+          fi
+
       - name: Attach dry-run files
         if: steps.check.outputs.run == 'dry-run'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -209,3 +258,16 @@ jobs:
             skip)     echo "plugin-portal=skipped" >> "$GITHUB_OUTPUT" ;;
             *)        echo "plugin-portal=dry-run" >> "$GITHUB_OUTPUT" ;;
           esac
+
+  # Shows the new version on khorum.org. Never fails the release: a missing token or an unlisted
+  # package only leaves a notice.
+  website:
+    needs: publish
+    if: needs.publish.outputs.plugin-portal == 'published' && needs.publish.outputs.website-packages != ''
+    uses: ./.github/workflows/website-version-update.yml
+    with:
+      registry: gradle-plugin-portal
+      packages: ${{ needs.publish.outputs.website-packages }}
+      version: ${{ needs.publish.outputs.version }}
+    secrets:
+      VERSION_BOT_PRIVATE_KEY: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}

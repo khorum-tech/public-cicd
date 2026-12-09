@@ -134,9 +134,11 @@ jobs:
 | `environment` | `''` | GitHub environment for the publish job; its protection rules must pass first |
 | `ref` | `''` | Ref to check out |
 | `java-version` | `'21'` | Java version |
+| `website-update` | `true` | After a `release`, show the new version on khorum.org (see below) |
+| `website-package` | `''` | Names to update there; empty uses the `group:artifact` of each POM the release built |
 
 Secrets: `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `GPG_SIGNING_KEY`,
-`GPG_SIGNING_PASSWORD` (all optional; each mode checks what it needs). Secrets stored in the
+`GPG_SIGNING_PASSWORD`, `VERSION_BOT_PRIVATE_KEY` (all optional; each mode checks what it needs). Secrets stored in the
 `environment` only reach the job with `secrets: inherit`; secrets mapped by name come from the
 caller's repository or organization.
 
@@ -144,6 +146,7 @@ caller's repository or organization.
 |--------|-------------|
 | `maven-central` | `published`, `uploaded`, `snapshot`, `skipped` or `dry-run` |
 | `version` | Version from the version file |
+| `website-updated` | Packages whose version changed on khorum.org |
 
 ---
 
@@ -166,14 +169,65 @@ jobs:
     secrets: inherit
 ```
 
-Inputs match `gradle-maven-central-publish.yml` except there is no `snapshot-gradle-args`.
-Secrets: `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`, `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSWORD`.
-Output: `plugin-portal` (`published`, `validated`, `skipped` or `dry-run`) and `version`.
+Inputs match `gradle-maven-central-publish.yml` except there is no `snapshot-gradle-args`, and an
+empty `website-package` uses the plugin id of each plugin marker the release built.
+Secrets: `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`, `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSWORD`,
+`VERSION_BOT_PRIVATE_KEY`.
+Output: `plugin-portal` (`published`, `validated`, `skipped` or `dry-run`), `version` and
+`website-updated`.
 
 The Portal has no snapshots and never lets a version be published twice, so use `dry-run` or
 `validate` to test, and let Create Release cut the real version. The first publish of a new plugin
 id waits for the Portal's manual review. Pass `gradle_plugin_id` to `notify-discord.yml` to put the
 plugin id and a Plugin Portal link on the release card.
+
+---
+
+## website-version-update.yml
+
+Keeps khorum.org's version numbers current. After a successful `release`, both publish workflows
+call it for the packages they published: it sets `version` on the matching package entries in
+`apps.yaml` of `khorum-tech/khorum-website` and commits that straight to its `main`. The site deploys
+on that push and skips its test job for a one-commit, `apps.yaml`-only change (its build still checks
+the file). A package that `apps.yaml` doesn't list is skipped, so adding a library to the site is
+still a hand edit there; after that, releases keep its version current.
+
+It commits as the khorum version GitHub App. Each run makes a token with
+`actions/create-github-app-token` that lasts an hour and reaches only `khorum-website`, with Contents
+write. The app ID comes from the `APP_ID` organization variable, and the key from the
+`VERSION_BOT_PRIVATE_KEY` organization secret, passed with `secrets: inherit`. The app has to be
+installed on `khorum-website` with Contents read and write.
+
+It never fails a release: missing app credentials, an app without access, a SNAPSHOT version or an
+unlisted package leaves a notice instead. Set `website-update: false` on a publish call to opt out.
+
+It commits directly rather than through a PR because `khorum-website` has auto-merge off and `main`
+unprotected: a PR would wait for a person, while a direct commit deploys at once and keeps the
+change to one line per package.
+
+To call it on its own (for example from an npm release):
+
+```yaml
+  website:
+    needs: publish
+    uses: khorum-tech/public-cicd/.github/workflows/website-version-update.yml@main
+    with:
+      registry: npm
+      packages: '@khorum/daidal-core'
+      version: ${{ needs.publish.outputs.version }}
+    secrets: inherit
+```
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `registry` | (required) | `maven-central`, `gradle-plugin-portal`, `npm` or `github`, as `apps.yaml` names it |
+| `packages` | (required) | Names as `apps.yaml` lists them, separated by spaces or new lines |
+| `version` | (required) | Released version, e.g. `1.4.0` |
+| `website-repo` | `'khorum-tech/khorum-website'` | Repository of the site |
+| `website-file` | `'apps.yaml'` | File that lists the packages |
+| `website-branch` | `'main'` | Branch to commit to |
+
+Output: `updated`, the packages whose version changed.
 
 ---
 
@@ -265,3 +319,81 @@ jobs:
 | `sonar-enabled` | `false` | Run `./gradlew sonar` (needs the `org.sonarqube` plugin) |
 | `sonar-task` | `'sonar'` | Sonar task |
 | `ref` | `''` | Ref to check out (e.g. `main` for a baseline) |
+| `sonar-report-task-file` | `'build/sonar/report-task.txt'` | Scanner file read for the outputs below |
+
+Outputs: `sonar-project-key` and `sonar-ce-task-id`, read from the scanner's `report-task.txt`
+after a scan (empty when no scan ran). Pass them to `sonar-issues-report.yml` to list the
+findings on the PR.
+
+---
+
+## sonar-issues-report.yml
+
+Reads a pull request's open Sonar issues, the quality gate conditions it fails and the security
+hotspots still to review, writes them to the job summary and keeps one PR comment up to date with
+the same tables. The comment starts with a hidden `<!-- khorum-sonar-issues -->` marker and is
+edited on every run instead of posted again. On a push (no pull request) it reports the branch in
+the summary only.
+
+It waits for the analysis first: for the task in `ce-task-id` when given, otherwise until the
+project has nothing queued. `SONAR_TOKEN` is optional for public projects.
+
+After the coverage job:
+
+```yaml
+jobs:
+  coverage:
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-coverage-upload.yml@main
+    with:
+      sonar-enabled: true
+    secrets: inherit
+
+  sonar-issues:
+    needs: coverage
+    if: needs.coverage.outputs.sonar-project-key != ''
+    permissions:
+      pull-requests: write
+    uses: khorum-tech/public-cicd/.github/workflows/sonar-issues-report.yml@main
+    with:
+      project-key: ${{ needs.coverage.outputs.sonar-project-key }}
+      ce-task-id: ${{ needs.coverage.outputs.sonar-ce-task-id }}
+    secrets: inherit
+```
+
+For a project that SonarCloud analyses on its own (automatic analysis), give the key and leave
+`ce-task-id` out: `project-key: my-org_my-repo`.
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `project-key` | required | Sonar project key |
+| `ce-task-id` | `''` | Analysis task to wait for |
+| `host-url` | `'https://sonarcloud.io'` | Sonar server |
+| `pull-request` | `''` | PR number; empty uses the triggering PR |
+| `branch` | `''` | Branch reported when there is no PR; empty uses the triggering ref |
+| `max-issues` | `100` | Most issues listed |
+| `wait-timeout` | `300` | Seconds to wait for the analysis |
+| `pr-comment` | `true` | Create or update the PR comment |
+| `comment-marker` | `'khorum-sonar-issues'` | Marker that identifies the comment |
+
+Outputs: `issue-count`, `hotspot-count`, `quality-gate` (`OK`, `ERROR`, `WARN`, `NONE` or `UNKNOWN`).
+
+The comment looks like this:
+
+```markdown
+## Sonar: 2 open issues, quality gate failed
+
+[Open in Sonar](https://sonarcloud.io/summary/new_code?id=my-org_my-repo&pullRequest=12) for pull request #12, project `my-org_my-repo`, commit `abc1234`.
+
+### Quality gate conditions not met
+
+| Metric | Actual | Needed | Status |
+|---|---|---|---|
+| new_coverage | 52.3 | >= 80 | ERROR |
+
+### Open issues
+
+| Severity | Type | Location | Issue | Rule |
+|---|---|---|---|---|
+| CRITICAL | code smell | `src/main/kotlin/Foo.kt:14` | [Define a constant instead of duplicating "x" 4 times.](https://sonarcloud.io/project/issues?...) | kotlin:S1192 |
+| MAJOR | bug | `src/main/kotlin/Bar.kt:7` | [Remove this useless assignment.](https://sonarcloud.io/project/issues?...) | kotlin:S1854 |
+```

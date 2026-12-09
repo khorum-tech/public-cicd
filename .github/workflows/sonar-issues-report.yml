@@ -1,0 +1,291 @@
+name: Sonar Issues Report
+
+# Reads the open SonarCloud (or SonarQube) issues, failed quality gate conditions and security
+# hotspots for a pull request (or a branch) and writes them to the job summary. On a pull request it
+# also keeps one PR comment up to date with the same list, so reviewers and tools can read the Sonar
+# findings from GitHub alone. The comment is found by a hidden marker and edited on each run, never
+# duplicated.
+#
+# Run it after the job that sends the analysis. With gradle-coverage-upload.yml, pass that job's
+# sonar-project-key and sonar-ce-task-id outputs; the report then waits for that analysis to finish.
+# Without a task id it waits until the project has no analysis queued or running.
+#
+# Secrets (optional): SONAR_TOKEN. Public projects can be read without it.
+# Permissions: the calling job grants pull-requests: write for the comment. Without it (or on a
+# fork PR, whose token is read-only) the comment step fails softly and the summary still has the list.
+
+on:
+  workflow_call:
+    inputs:
+      project-key:
+        description: 'Sonar project key'
+        required: true
+        type: string
+      ce-task-id:
+        description: 'Sonar background task id of the analysis to wait for (from report-task.txt). Empty waits for an empty queue.'
+        required: false
+        type: string
+        default: ''
+      host-url:
+        description: 'Sonar server URL'
+        required: false
+        type: string
+        default: 'https://sonarcloud.io'
+      pull-request:
+        description: 'Pull request number. Empty uses the triggering pull request; on other events the branch is reported instead.'
+        required: false
+        type: string
+        default: ''
+      branch:
+        description: 'Branch to report when there is no pull request. Empty uses the triggering ref name.'
+        required: false
+        type: string
+        default: ''
+      max-issues:
+        description: 'Most issues to list in the summary and comment'
+        required: false
+        type: number
+        default: 100
+      wait-timeout:
+        description: 'Seconds to wait for the analysis to finish'
+        required: false
+        type: number
+        default: 300
+      pr-comment:
+        description: 'Create or update the PR comment'
+        required: false
+        type: boolean
+        default: true
+      comment-marker:
+        description: 'Hidden marker that identifies the comment. Change it only to keep two reports apart in one PR.'
+        required: false
+        type: string
+        default: 'khorum-sonar-issues'
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+    secrets:
+      SONAR_TOKEN:
+        required: false
+    outputs:
+      issue-count:
+        description: 'Open issues Sonar reports for the pull request or branch'
+        value: ${{ jobs.report.outputs.issue-count }}
+      hotspot-count:
+        description: 'Security hotspots still to review'
+        value: ${{ jobs.report.outputs.hotspot-count }}
+      quality-gate:
+        description: 'Quality gate status (OK, ERROR, WARN, NONE or UNKNOWN)'
+        value: ${{ jobs.report.outputs.quality-gate }}
+
+jobs:
+  report:
+    name: Sonar issues report
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      issue-count: ${{ steps.report.outputs.issue-count }}
+      hotspot-count: ${{ steps.report.outputs.hotspot-count }}
+      quality-gate: ${{ steps.report.outputs.quality-gate }}
+    steps:
+      - name: Read Sonar results
+        id: report
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST: ${{ inputs.host-url }}
+          PROJECT_KEY: ${{ inputs.project-key }}
+          CE_TASK_ID: ${{ inputs.ce-task-id }}
+          PR_NUMBER: ${{ inputs.pull-request != '' && inputs.pull-request || github.event.pull_request.number }}
+          BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+          MAX_ISSUES: ${{ inputs.max-issues }}
+          WAIT_TIMEOUT: ${{ inputs.wait-timeout }}
+          MARKER: ${{ inputs.comment-marker }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BODY_FILE: ${{ runner.temp }}/sonar-issues.md
+        run: |
+          set -euo pipefail
+          SONAR_HOST="${SONAR_HOST%/}"
+
+          api() {
+            local path="$1"; shift
+            local auth=()
+            if [ -n "${SONAR_TOKEN:-}" ]; then auth=(-H "Authorization: Bearer ${SONAR_TOKEN}"); fi
+            curl -sS --fail --retry 3 --retry-delay 2 -G "${auth[@]}" "${SONAR_HOST}/api/${path}" "$@"
+          }
+
+          if [ -n "${PR_NUMBER:-}" ]; then
+            scope=(--data-urlencode "pullRequest=${PR_NUMBER}")
+            scope_query="pullRequest=${PR_NUMBER}"
+            scope_label="pull request #${PR_NUMBER}"
+          else
+            scope=(--data-urlencode "branch=${BRANCH}")
+            scope_query="branch=$(jq -rn --arg b "$BRANCH" '$b|@uri')"
+            scope_label="branch ${BRANCH}"
+          fi
+          key_query="id=$(jq -rn --arg k "$PROJECT_KEY" '$k|@uri')"
+
+          # Wait for the analysis to be processed, so the issues are the ones from this run.
+          deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
+          if [ -n "${CE_TASK_ID:-}" ]; then
+            while :; do
+              status=$(api ce/task --data-urlencode "id=${CE_TASK_ID}" | jq -r '.task.status') || status=UNREADABLE
+              case "$status" in
+                UNREADABLE) echo "::warning::Could not read Sonar analysis ${CE_TASK_ID}; reporting the last processed analysis." ; break ;;
+                SUCCESS) break ;;
+                FAILED|CANCELED) echo "::warning::Sonar analysis ${CE_TASK_ID} ended as ${status}; reporting the last processed analysis." ; break ;;
+                *) ;; # PENDING or IN_PROGRESS: keep waiting
+              esac
+              if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "::warning::Sonar analysis ${CE_TASK_ID} was still ${status} after ${WAIT_TIMEOUT}s; reporting the last processed analysis."
+                break
+              fi
+              sleep 5
+            done
+          else
+            while :; do
+              busy=$(api ce/component --data-urlencode "component=${PROJECT_KEY}" | jq '.queue | length') || {
+                echo "::warning::Could not read the Sonar task queue; reporting the last processed analysis."
+                break
+              }
+              [ "$busy" = 0 ] && break
+              if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "::warning::Sonar still had ${busy} analysis task(s) queued after ${WAIT_TIMEOUT}s; reporting the last processed analysis."
+                break
+              fi
+              sleep 5
+            done
+          fi
+
+          # Open issues, newest analysis, every page up to MAX_ISSUES.
+          issues='[]'; total=0; page=1
+          while :; do
+            resp=$(api issues/search --data-urlencode "componentKeys=${PROJECT_KEY}" "${scope[@]}" \
+              --data-urlencode "resolved=false" --data-urlencode "ps=100" --data-urlencode "p=${page}" \
+              --data-urlencode "s=SEVERITY" --data-urlencode "asc=false")
+            total=$(jq -r '.paging.total // .total // 0' <<<"$resp")
+            issues=$(jq -c --argjson more "$(jq -c '.issues' <<<"$resp")" '. + $more' <<<"$issues")
+            got=$(jq 'length' <<<"$issues")
+            if [ "$got" -ge "$total" ] || [ "$got" -ge "$MAX_ISSUES" ] || [ "$(jq '.issues | length' <<<"$resp")" = 0 ]; then break; fi
+            page=$((page + 1))
+          done
+          issues=$(jq -c --argjson n "$MAX_ISSUES" '.[:$n]' <<<"$issues")
+
+          gate=$(api qualitygates/project_status --data-urlencode "projectKey=${PROJECT_KEY}" "${scope[@]}" || echo '{}')
+          gate_status=$(jq -r '.projectStatus.status // "UNKNOWN"' <<<"$gate")
+
+          hotspots=$(api hotspots/search --data-urlencode "projectKey=${PROJECT_KEY}" "${scope[@]}" \
+            --data-urlencode "status=TO_REVIEW" --data-urlencode "ps=100" || echo '{}')
+          hotspot_total=$(jq -r '.paging.total // 0' <<<"$hotspots")
+
+          {
+            echo "issue-count=${total}"
+            echo "hotspot-count=${hotspot_total}"
+            echo "quality-gate=${gate_status}"
+          } >> "$GITHUB_OUTPUT"
+
+          # Markdown body, shared by the job summary and the PR comment.
+          case "$gate_status" in
+            OK) gate_text="quality gate passed" ;;
+            ERROR) gate_text="quality gate failed" ;;
+            WARN) gate_text="quality gate warning" ;;
+            NONE) gate_text="no quality gate" ;;
+            *) gate_text="quality gate unknown" ;;
+          esac
+          plural() {
+            local count="$1" noun="$2"
+            if [ "$count" = 1 ]; then echo "$count $noun"; else echo "$count ${noun}s"; fi
+          }
+
+          {
+            echo "<!-- ${MARKER} -->"
+            echo "## Sonar: $(plural "$total" "open issue"), ${gate_text}"
+            echo
+            echo "[Open in Sonar](${SONAR_HOST}/summary/new_code?${key_query}&${scope_query}) for ${scope_label}, project \`${PROJECT_KEY}\`, commit \`${HEAD_SHA:0:7}\`."
+            echo
+
+            jq -r '
+              [.projectStatus.conditions // [] | .[] | select(.status == "ERROR" or .status == "WARN")] as $c
+              | if ($c | length) == 0 then empty else
+                  "### Quality gate conditions not met", "",
+                  "| Metric | Actual | Needed | Status |", "|---|---|---|---|",
+                  ($c[] | "| \(.metricKey) | \(.actualValue // "-") | \(if .comparator == "LT" then ">= " elif .comparator == "GT" then "<= " else "" end)\(.errorThreshold // "-") | \(.status) |"),
+                  ""
+                end' <<<"$gate"
+
+            if [ "$total" -gt 0 ]; then
+              echo "### Open issues"
+              echo
+              echo "| Severity | Type | Location | Issue | Rule |"
+              echo "|---|---|---|---|---|"
+              jq -r --arg host "$SONAR_HOST" --arg kq "$key_query" --arg sq "$scope_query" --arg key "$PROJECT_KEY" '
+                def cell: tostring | gsub("\\|"; "\\|") | gsub("[\r\n]+"; " ");
+                .[] |
+                (.component | ltrimstr($key + ":")) as $file |
+                "| \(.severity // (.impacts[0].severity) // "-" | cell) | \(.type // (.impacts[0].softwareQuality) // "-" | ascii_downcase | gsub("_"; " ") | cell) | `\($file | cell)\(if .line then ":\(.line)" else "" end)` | [\(.message | cell)](\($host)/project/issues?\($kq)&\($sq)&open=\(.key)) | \(.rule | cell) |"
+              ' <<<"$issues"
+              shown=$(jq 'length' <<<"$issues")
+              if [ "$total" -gt "$shown" ]; then
+                echo
+                echo "Showing ${shown} of ${total} issues. The rest are in Sonar."
+              fi
+              echo
+            else
+              echo "No open issues."
+              echo
+            fi
+
+            if [ "$hotspot_total" -gt 0 ]; then
+              echo "### Security hotspots to review ($hotspot_total)"
+              echo
+              echo "| Probability | Category | Location | Hotspot |"
+              echo "|---|---|---|---|"
+              jq -r --arg host "$SONAR_HOST" --arg kq "$key_query" --arg sq "$scope_query" --arg key "$PROJECT_KEY" '
+                def cell: tostring | gsub("\\|"; "\\|") | gsub("[\r\n]+"; " ");
+                .hotspots[] |
+                (.component | ltrimstr($key + ":")) as $file |
+                "| \(.vulnerabilityProbability // "-" | cell) | \(.securityCategory // "-" | cell) | `\($file | cell)\(if .line then ":\(.line)" else "" end)` | [\(.message | cell)](\($host)/project/security_hotspots?\($kq)&\($sq)&hotspots=\(.key)) |"
+              ' <<<"$hotspots"
+              echo
+            fi
+          } > "$BODY_FILE"
+
+          # GitHub comments hold at most 65536 characters.
+          if [ "$(wc -c < "$BODY_FILE")" -gt 64000 ]; then
+            head -c 63000 "$BODY_FILE" > "$BODY_FILE.cut"
+            printf '\n\n_Cut to fit a GitHub comment. The full list is in Sonar._\n' >> "$BODY_FILE.cut"
+            mv "$BODY_FILE.cut" "$BODY_FILE"
+          fi
+
+          cat "$BODY_FILE" >> "$GITHUB_STEP_SUMMARY"
+          echo "body-file=${BODY_FILE}" >> "$GITHUB_OUTPUT"
+
+      - name: Create or update PR comment
+        if: inputs.pr-comment && steps.report.outputs.body-file != '' && (inputs.pull-request != '' || github.event.pull_request.number)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ inputs.pull-request != '' && inputs.pull-request || github.event.pull_request.number }}
+          MARKER: ${{ inputs.comment-marker }}
+          BODY_FILE: ${{ steps.report.outputs.body-file }}
+        run: |
+          set -euo pipefail
+          existing=''
+          page=1
+          while :; do
+            batch=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments?per_page=100&page=${page}")
+            existing=$(jq -r --arg m "<!-- ${MARKER} -->" \
+              '[.[] | select(.user.type == "Bot" and (.body | startswith($m)))] | first | .id // empty' <<<"$batch")
+            [ -n "$existing" ] && break
+            [ "$(jq 'length' <<<"$batch")" -lt 100 ] && break
+            page=$((page + 1))
+          done
+          payload=$(jq -Rs '{body: .}' "$BODY_FILE")
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${existing}" --input - <<<"$payload" > /dev/null
+            echo "Updated Sonar comment ${existing} on #${PR_NUMBER}."
+          else
+            gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" --input - <<<"$payload" > /dev/null
+            echo "Posted Sonar comment on #${PR_NUMBER}."
+          fi
