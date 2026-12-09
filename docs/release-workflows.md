@@ -138,7 +138,7 @@ jobs:
 | `website-package` | `''` | Names to update there; empty uses the `group:artifact` of each POM the release built |
 
 Secrets: `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `GPG_SIGNING_KEY`,
-`GPG_SIGNING_PASSWORD`, `VERSION_BOT_APP_ID`, `VERSION_BOT_PRIVATE_KEY` (all optional; each mode checks what it needs). Secrets stored in the
+`GPG_SIGNING_PASSWORD`, `VERSION_BOT_PRIVATE_KEY` (all optional; each mode checks what it needs). Secrets stored in the
 `environment` only reach the job with `secrets: inherit`; secrets mapped by name come from the
 caller's repository or organization.
 
@@ -172,7 +172,7 @@ jobs:
 Inputs match `gradle-maven-central-publish.yml` except there is no `snapshot-gradle-args`, and an
 empty `website-package` uses the plugin id of each plugin marker the release built.
 Secrets: `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`, `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSWORD`,
-`VERSION_BOT_APP_ID`, `VERSION_BOT_PRIVATE_KEY`.
+`VERSION_BOT_PRIVATE_KEY`.
 Output: `plugin-portal` (`published`, `validated`, `skipped` or `dry-run`), `version` and
 `website-updated`.
 
@@ -194,8 +194,8 @@ still a hand edit there; after that, releases keep its version current.
 
 It commits as the khorum version GitHub App. Each run makes a token with
 `actions/create-github-app-token` that lasts an hour and reaches only `khorum-website`, with Contents
-write. The app ID comes from the `VERSION_BOT_APP_ID` organization variable or secret, and the key from
-the `VERSION_BOT_PRIVATE_KEY` organization secret, passed with `secrets: inherit`. The app has to be
+write. The app ID comes from the `APP_ID` organization variable, and the key from the
+`VERSION_BOT_PRIVATE_KEY` organization secret, passed with `secrets: inherit`. The app has to be
 installed on `khorum-website` with Contents read and write.
 
 It never fails a release: missing app credentials, an app without access, a SNAPSHOT version or an

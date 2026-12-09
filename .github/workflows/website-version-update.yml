@@ -9,7 +9,7 @@ name: Website Version Update
 #
 # Credentials: the khorum version GitHub App, installed on khorum-website with Contents read and write.
 # Each run makes a short-lived token from it, limited to the site repository. The app ID comes from the
-# VERSION_BOT_APP_ID variable or secret, and the private key from the VERSION_BOT_PRIVATE_KEY secret.
+# APP_ID organization variable, and the private key from the VERSION_BOT_PRIVATE_KEY secret.
 # Without them the update skips with a notice; the release itself is never failed by this workflow.
 
 on:
@@ -48,9 +48,6 @@ on:
         type: string
         default: 'ubuntu-latest'
     secrets:
-      VERSION_BOT_APP_ID:
-        description: 'ID of the GitHub App that commits the version (may be a variable instead)'
-        required: false
       VERSION_BOT_PRIVATE_KEY:
         description: 'Private key of that GitHub App'
         required: false
@@ -69,7 +66,7 @@ jobs:
       - name: Check the app credentials
         id: app
         env:
-          APP_ID: ${{ vars.VERSION_BOT_APP_ID || secrets.VERSION_BOT_APP_ID }}
+          APP_ID: ${{ vars.APP_ID }}
           APP_KEY: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
           REPO: ${{ inputs.website-repo }}
         run: |
@@ -88,7 +85,7 @@ jobs:
         continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ vars.VERSION_BOT_APP_ID || secrets.VERSION_BOT_APP_ID }}
+          app-id: ${{ vars.APP_ID }}
           private-key: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
           owner: ${{ steps.app.outputs.owner }}
           repositories: ${{ steps.app.outputs.name }}
@@ -110,7 +107,7 @@ jobs:
           set -euo pipefail
           echo "updated=" >> "$GITHUB_OUTPUT"
           if [ "${APP_READY}" != "true" ]; then
-            echo "::notice title=Site not updated::VERSION_BOT_APP_ID and VERSION_BOT_PRIVATE_KEY are not both visible to ${SOURCE}, so ${REPO} keeps the old version."
+            echo "::notice title=Site not updated::The APP_ID variable and VERSION_BOT_PRIVATE_KEY secret are not both visible to ${SOURCE}, so ${REPO} keeps the old version."
             exit 0
           fi
           if [ -z "${GH_TOKEN:-}" ]; then

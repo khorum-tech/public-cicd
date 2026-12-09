@@ -110,8 +110,6 @@ on:
         required: false
       GPG_SIGNING_PASSWORD:
         required: false
-      VERSION_BOT_APP_ID:
-        required: false
       VERSION_BOT_PRIVATE_KEY:
         required: false
 
@@ -306,5 +304,4 @@ jobs:
       packages: ${{ needs.publish.outputs.website-packages }}
       version: ${{ needs.publish.outputs.version }}
     secrets:
-      VERSION_BOT_APP_ID: ${{ secrets.VERSION_BOT_APP_ID }}
       VERSION_BOT_PRIVATE_KEY: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
