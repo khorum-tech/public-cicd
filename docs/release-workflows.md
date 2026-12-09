@@ -138,7 +138,7 @@ jobs:
 | `website-package` | `''` | Names to update there; empty uses the `group:artifact` of each POM the release built |
 
 Secrets: `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `GPG_SIGNING_KEY`,
-`GPG_SIGNING_PASSWORD`, `KHORUM_WEBSITE_TOKEN` (all optional; each mode checks what it needs). Secrets stored in the
+`GPG_SIGNING_PASSWORD`, `VERSION_BOT_APP_ID`, `VERSION_BOT_PRIVATE_KEY` (all optional; each mode checks what it needs). Secrets stored in the
 `environment` only reach the job with `secrets: inherit`; secrets mapped by name come from the
 caller's repository or organization.
 
@@ -172,7 +172,7 @@ jobs:
 Inputs match `gradle-maven-central-publish.yml` except there is no `snapshot-gradle-args`, and an
 empty `website-package` uses the plugin id of each plugin marker the release built.
 Secrets: `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`, `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSWORD`,
-`KHORUM_WEBSITE_TOKEN`.
+`VERSION_BOT_APP_ID`, `VERSION_BOT_PRIVATE_KEY`.
 Output: `plugin-portal` (`published`, `validated`, `skipped` or `dry-run`), `version` and
 `website-updated`.
 
@@ -192,10 +192,14 @@ on that push and skips its test job for a one-commit, `apps.yaml`-only change (i
 the file). A package that `apps.yaml` doesn't list is skipped, so adding a library to the site is
 still a hand edit there; after that, releases keep its version current.
 
-It never fails a release: a missing `KHORUM_WEBSITE_TOKEN`, a token without access, a SNAPSHOT
-version or an unlisted package leaves a notice instead. `KHORUM_WEBSITE_TOKEN` is a fine-grained
-token with Contents read and write on `khorum-website`, kept as a khorum-tech organization secret
-and passed with `secrets: inherit`. Set `website-update: false` on a publish call to opt out.
+It commits as the khorum version GitHub App. Each run makes a token with
+`actions/create-github-app-token` that lasts an hour and reaches only `khorum-website`, with Contents
+write. The app ID comes from the `VERSION_BOT_APP_ID` organization variable or secret, and the key from
+the `VERSION_BOT_PRIVATE_KEY` organization secret, passed with `secrets: inherit`. The app has to be
+installed on `khorum-website` with Contents read and write.
+
+It never fails a release: missing app credentials, an app without access, a SNAPSHOT version or an
+unlisted package leaves a notice instead. Set `website-update: false` on a publish call to opt out.
 
 It commits directly rather than through a PR because `khorum-website` has auto-merge off and `main`
 unprotected: a PR would wait for a person, while a direct commit deploys at once and keeps the

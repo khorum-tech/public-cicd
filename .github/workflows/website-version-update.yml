@@ -7,8 +7,10 @@ name: Website Version Update
 # name) change; anything else is skipped with a notice. The publish workflows call this after a
 # release, so a repository normally doesn't call it directly.
 #
-# Secret: KHORUM_WEBSITE_TOKEN, a fine-grained token with Contents read and write on khorum-website.
-# Without it the update skips with a notice; the release itself is never failed by this workflow.
+# Credentials: the khorum version GitHub App, installed on khorum-website with Contents read and write.
+# Each run makes a short-lived token from it, limited to the site repository. The app ID comes from the
+# VERSION_BOT_APP_ID variable or secret, and the private key from the VERSION_BOT_PRIVATE_KEY secret.
+# Without them the update skips with a notice; the release itself is never failed by this workflow.
 
 on:
   workflow_call:
@@ -46,7 +48,11 @@ on:
         type: string
         default: 'ubuntu-latest'
     secrets:
-      KHORUM_WEBSITE_TOKEN:
+      VERSION_BOT_APP_ID:
+        description: 'ID of the GitHub App that commits the version (may be a variable instead)'
+        required: false
+      VERSION_BOT_PRIVATE_KEY:
+        description: 'Private key of that GitHub App'
         required: false
     outputs:
       updated:
@@ -60,10 +66,39 @@ jobs:
     outputs:
       updated: ${{ steps.update.outputs.updated }}
     steps:
+      - name: Check the app credentials
+        id: app
+        env:
+          APP_ID: ${{ vars.VERSION_BOT_APP_ID || secrets.VERSION_BOT_APP_ID }}
+          APP_KEY: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
+          REPO: ${{ inputs.website-repo }}
+        run: |
+          set -euo pipefail
+          if [ -n "${APP_ID}" ] && [ -n "${APP_KEY}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "owner=${REPO%%/*}" >> "$GITHUB_OUTPUT"
+          echo "name=${REPO#*/}" >> "$GITHUB_OUTPUT"
+
+      - name: Make a token for the site repository
+        id: token
+        if: steps.app.outputs.ready == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.VERSION_BOT_APP_ID || secrets.VERSION_BOT_APP_ID }}
+          private-key: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
+          owner: ${{ steps.app.outputs.owner }}
+          repositories: ${{ steps.app.outputs.name }}
+          permission-contents: write
+
       - name: Update the version on the site
         id: update
         env:
-          GH_TOKEN: ${{ secrets.KHORUM_WEBSITE_TOKEN }}
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_READY: ${{ steps.app.outputs.ready }}
           REGISTRY: ${{ inputs.registry }}
           PACKAGES: ${{ inputs.packages }}
           VERSION: ${{ inputs.version }}
@@ -74,8 +109,12 @@ jobs:
         run: |
           set -euo pipefail
           echo "updated=" >> "$GITHUB_OUTPUT"
+          if [ "${APP_READY}" != "true" ]; then
+            echo "::notice title=Site not updated::VERSION_BOT_APP_ID and VERSION_BOT_PRIVATE_KEY are not both visible to ${SOURCE}, so ${REPO} keeps the old version."
+            exit 0
+          fi
           if [ -z "${GH_TOKEN:-}" ]; then
-            echo "::notice title=Site not updated::KHORUM_WEBSITE_TOKEN is not visible to ${SOURCE}, so ${REPO} keeps the old version."
+            echo "::warning title=Site not updated::The version app could not make a token for ${REPO}. Check that it is installed there with Contents read and write."
             exit 0
           fi
           # Same rule as the site's build: a released version only.
@@ -185,7 +224,7 @@ jobs:
           mkdir -p "$work"
           for attempt in 1 2 3; do
             meta=$(gh api "repos/${REPO}/contents/${FILE}?ref=${BRANCH}") || {
-              echo "::warning title=Site not updated::Could not read ${FILE} from ${REPO} with KHORUM_WEBSITE_TOKEN. The token needs Contents read and write on ${REPO}."
+              echo "::warning title=Site not updated::Could not read ${FILE} from ${REPO}. The version app needs Contents read and write on ${REPO}."
               exit 0
             }
             sha=$(jq -r '.sha' <<<"$meta")

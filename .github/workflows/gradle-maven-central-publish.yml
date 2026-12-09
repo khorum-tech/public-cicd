@@ -110,7 +110,9 @@ on:
         required: false
       GPG_SIGNING_PASSWORD:
         required: false
-      KHORUM_WEBSITE_TOKEN:
+      VERSION_BOT_APP_ID:
+        required: false
+      VERSION_BOT_PRIVATE_KEY:
         required: false
 
 jobs:
@@ -304,4 +306,5 @@ jobs:
       packages: ${{ needs.publish.outputs.website-packages }}
       version: ${{ needs.publish.outputs.version }}
     secrets:
-      KHORUM_WEBSITE_TOKEN: ${{ secrets.KHORUM_WEBSITE_TOKEN }}
+      VERSION_BOT_APP_ID: ${{ secrets.VERSION_BOT_APP_ID }}
+      VERSION_BOT_PRIVATE_KEY: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
