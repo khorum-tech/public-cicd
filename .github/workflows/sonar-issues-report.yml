@@ -134,6 +134,7 @@ jobs:
                 UNREADABLE) echo "::warning::Could not read Sonar analysis ${CE_TASK_ID}; reporting the last processed analysis." ; break ;;
                 SUCCESS) break ;;
                 FAILED|CANCELED) echo "::warning::Sonar analysis ${CE_TASK_ID} ended as ${status}; reporting the last processed analysis." ; break ;;
+                *) ;; # PENDING or IN_PROGRESS: keep waiting
               esac
               if [ "$(date +%s)" -ge "$deadline" ]; then
                 echo "::warning::Sonar analysis ${CE_TASK_ID} was still ${status} after ${WAIT_TIMEOUT}s; reporting the last processed analysis."
@@ -191,7 +192,10 @@ jobs:
             NONE) gate_text="no quality gate" ;;
             *) gate_text="quality gate unknown" ;;
           esac
-          plural() { [ "$1" = 1 ] && echo "$1 $2" || echo "$1 $2s"; }
+          plural() {
+            local count="$1" noun="$2"
+            if [ "$count" = 1 ]; then echo "$count $noun"; else echo "$count ${noun}s"; fi
+          }
 
           {
             echo "<!-- ${MARKER} -->"
