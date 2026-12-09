@@ -252,3 +252,42 @@ generate:
     gradle-task: generateProto
     paths-to-commit: 'src/main/generated'
 ```
+
+---
+
+## readme-quickstart.yml
+
+Keeps a README quick start working. It checks that README code blocks tagged
+`<!-- quickstart: PATH -->` still appear in `PATH`, checks every version the README shows against
+the repository's own files, then builds and runs the example project against the published
+artifacts. Versions are never written in the workflow or the example: each one is read from its
+source and passed to the example as `-Pquickstart.<alias>=<version>`.
+
+```yaml
+jobs:
+  readme-quickstart:
+    uses: khorum-tech/public-cicd/.github/workflows/readme-quickstart.yml@<sha>
+    with:
+      versions: |
+        kotlin   plugin:org.jetbrains.kotlin.jvm                       catalog:kotlin
+        ksp      plugin:com.google.devtools.ksp                        catalog:ksp
+        metaDsl  org.khorum.oss.konstellation:konstellation-meta-dsl   catalog:meta-dsl
+        dsl      org.khorum.oss.konstellation:konstellation-dsl        release-tag
+```
+
+| Source | Reads |
+|--------|-------|
+| `catalog:<key>` | A `[versions]` entry of `version-catalog` |
+| `file:<path>` | The trimmed contents of a file, e.g. `file:VERSION` |
+| `release-tag` | The newest `vX.Y.Z` tag, i.e. the last release |
+| `central:<group:artifact>` | The latest release on Maven Central |
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `versions` | (required) | Lines of `ALIAS COORDINATE SOURCE` |
+| `readme` | `'README.md'` | README to check |
+| `version-catalog` | `'gradle/libs.versions.toml'` | Catalog for `catalog:` sources |
+| `example-dir` | `'examples/quickstart'` | Example Gradle project |
+| `gradle-task` | `'run'` | Task to run in the example |
+| `java-version` | `'21'` | Java version |
+

@@ -36,6 +36,11 @@ on:
         required: false
         type: string
         default: ''
+      environment:
+        description: 'GitHub environment for the publish job. Its protection rules gate the job, and its secrets are used. Empty runs without one.'
+        required: false
+        type: string
+        default: ''
       require-secrets:
         description: 'Fail a release instead of skipping it when the Portal keys are missing'
         required: false
@@ -82,6 +87,7 @@ jobs:
   publish:
     name: Plugin Portal (${{ inputs.mode }})
     runs-on: ${{ inputs.runs-on }}
+    environment: ${{ inputs.environment }}
     outputs:
       plugin-portal: ${{ steps.result.outputs.plugin-portal }}
       version: ${{ steps.check.outputs.version }}
@@ -139,7 +145,7 @@ jobs:
 
       - name: Setup Java and Gradle
         if: steps.check.outputs.run != 'skip'
-        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
+        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@eaccdf98275bb882330dad8891d85543f75bb03f # pinned; update together with the action
         with:
           java-version: ${{ inputs.java-version }}
           java-distribution: ${{ inputs.java-distribution }}

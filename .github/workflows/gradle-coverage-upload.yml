@@ -77,7 +77,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Java and Gradle
-        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
+        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@eaccdf98275bb882330dad8891d85543f75bb03f # pinned; update together with the action
         with:
           java-version: ${{ inputs.java-version }}
           java-distribution: ${{ inputs.java-distribution }}

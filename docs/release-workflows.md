@@ -131,11 +131,14 @@ jobs:
 | `snapshot-gradle-args` | `'-Psnapshot=true'` | Arguments that make the build add `-SNAPSHOT` |
 | `gradle-args` | `''` | Extra Gradle arguments |
 | `require-secrets` | `false` | Fail a `release` without the Central token instead of skipping |
+| `environment` | `''` | GitHub environment for the publish job; its protection rules must pass first |
 | `ref` | `''` | Ref to check out |
 | `java-version` | `'21'` | Java version |
 
 Secrets: `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `GPG_SIGNING_KEY`,
-`GPG_SIGNING_PASSWORD` (all optional; each mode checks what it needs).
+`GPG_SIGNING_PASSWORD` (all optional; each mode checks what it needs). Secrets stored in the
+`environment` only reach the job with `secrets: inherit`; secrets mapped by name come from the
+caller's repository or organization.
 
 | Output | Description |
 |--------|-------------|

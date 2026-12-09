@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Java and Gradle
-        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
+        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@eaccdf98275bb882330dad8891d85543f75bb03f # pinned; update together with the action
         with:
           java-version: ${{ inputs.java-version }}
           java-distribution: ${{ inputs.java-distribution }}

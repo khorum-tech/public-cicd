@@ -18,6 +18,11 @@ name: Gradle Maven Central Publish
 #   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD  Central Portal user token
 #   GPG_SIGNING_KEY, GPG_SIGNING_PASSWORD           In-memory signing key (ASCII-armored)
 # Pass them with `secrets: inherit` or map them by name.
+#
+# environment names a GitHub environment for the publish job, so its protection rules (required
+# reviewers, allowed tags) must pass before anything is published. Environment secrets only reach
+# this job when the caller uses `secrets: inherit`; secrets mapped by name come from the caller's
+# repository or organization.
 
 on:
   workflow_call:
@@ -43,6 +48,11 @@ on:
         default: '-Psnapshot=true'
       gradle-args:
         description: 'Additional Gradle arguments for every mode'
+        required: false
+        type: string
+        default: ''
+      environment:
+        description: 'GitHub environment for the publish job. Its protection rules gate the job, and its secrets are used. Empty runs without one.'
         required: false
         type: string
         default: ''
@@ -92,6 +102,7 @@ jobs:
   publish:
     name: Maven Central (${{ inputs.mode }})
     runs-on: ${{ inputs.runs-on }}
+    environment: ${{ inputs.environment }}
     outputs:
       maven-central: ${{ steps.result.outputs.maven-central }}
       version: ${{ steps.check.outputs.version }}
@@ -159,7 +170,7 @@ jobs:
 
       - name: Setup Java and Gradle
         if: steps.check.outputs.run != 'skip'
-        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@main
+        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@eaccdf98275bb882330dad8891d85543f75bb03f # pinned; update together with the action
         with:
           java-version: ${{ inputs.java-version }}
           java-distribution: ${{ inputs.java-distribution }}
