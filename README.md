@@ -29,6 +29,7 @@ jobs:
 | [`gradle-task-commit.yml`](.github/workflows/gradle-task-commit.yml) | Run task and commit changes to PR |
 | [`gradle-codeql.yml`](.github/workflows/gradle-codeql.yml) | CodeQL security analysis (Java/Kotlin) |
 | [`gradle-coverage-upload.yml`](.github/workflows/gradle-coverage-upload.yml) | Kover report to Codecov, optional SonarCloud scan |
+| [`readme-quickstart.yml`](.github/workflows/readme-quickstart.yml) | Check a README quick start against real versions and run its example |
 
 ### Release and Publishing Workflows
 

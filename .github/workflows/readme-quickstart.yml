@@ -1,0 +1,198 @@
+name: README Quick Start
+
+# Checks a README quick start against a runnable example project, then builds and runs that
+# example against the published artifacts, so new users get a quick start that works.
+#
+# Versions are never written in the workflow or the example. Each line of `versions` names a
+# version, where the README shows it, and where to read it:
+#   ALIAS  COORDINATE  SOURCE
+#   kotlin   plugin:org.jetbrains.kotlin.jvm         catalog:kotlin
+#   dsl      org.example:my-library                  release-tag
+# COORDINATE is plugin:<plugin id> or group:artifact. SOURCE is one of:
+#   catalog:<key>         a [versions] entry of the version catalog (version-catalog input)
+#   file:<path>           the trimmed contents of a file, e.g. file:VERSION
+#   release-tag           the newest vX.Y.Z tag, i.e. the last release
+#   central:<group:name>  the latest release on Maven Central
+# Every version the README shows for a COORDINATE must match, and the example gets each one as
+# -Pquickstart.<ALIAS>=<version>.
+#
+# README code blocks right after <!-- quickstart: PATH --> must appear unchanged in PATH.
+
+on:
+  workflow_call:
+    inputs:
+      versions:
+        description: 'Lines of ALIAS COORDINATE SOURCE (see the header of this workflow)'
+        required: true
+        type: string
+      readme:
+        description: 'README to check'
+        required: false
+        type: string
+        default: 'README.md'
+      version-catalog:
+        description: 'Version catalog read by catalog: sources'
+        required: false
+        type: string
+        default: 'gradle/libs.versions.toml'
+      example-dir:
+        description: 'Gradle project of the runnable example'
+        required: false
+        type: string
+        default: 'examples/quickstart'
+      gradle-task:
+        description: 'Task to run in the example'
+        required: false
+        type: string
+        default: 'run'
+      java-version:
+        description: 'Java version to use'
+        required: false
+        type: string
+        default: '21'
+      java-distribution:
+        description: 'Java distribution'
+        required: false
+        type: string
+        default: 'temurin'
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+
+jobs:
+  quickstart:
+    name: README quick start
+    runs-on: ${{ inputs.runs-on }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check README against the example and real versions
+        id: versions
+        env:
+          README: ${{ inputs.readme }}
+          VERSION_CATALOG: ${{ inputs.version-catalog }}
+          VERSIONS: ${{ inputs.versions }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, sys, urllib.request
+          from pathlib import Path
+
+          readme_path = Path(os.environ["README"])
+          catalog_path = Path(os.environ["VERSION_CATALOG"])
+          spec = [l.split() for l in os.environ["VERSIONS"].splitlines() if l.strip() and not l.strip().startswith("#")]
+          errors = []
+
+          def catalog_version(key):
+              text = catalog_path.read_text(encoding="utf-8")
+              section = re.search(r"^\[versions\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+              m = section and re.search(rf'^\s*{re.escape(key)}\s*=\s*"([^"]+)"', section.group(1), re.M)
+              if not m:
+                  raise ValueError(f"{key} is not in [versions] of {catalog_path}")
+              return m.group(1)
+
+          def release_tag():
+              tags = subprocess.run(["git", "tag", "--list", "v[0-9]*", "--sort=-v:refname"],
+                                    capture_output=True, text=True, check=True).stdout.split()
+              tags = [t for t in tags if re.fullmatch(r"v\d+\.\d+\.\d+", t)]
+              if not tags:
+                  raise ValueError("no vX.Y.Z release tags (check out with fetch-depth: 0)")
+              return tags[0][1:]
+
+          def central_release(coord):
+              group, artifact = coord.split(":")
+              url = f"https://repo1.maven.org/maven2/{group.replace('.', '/')}/{artifact}/maven-metadata.xml"
+              with urllib.request.urlopen(url, timeout=30) as resp:
+                  m = re.search(r"<release>([^<]+)</release>", resp.read().decode())
+              if not m:
+                  raise ValueError(f"no release in {url}")
+              return m.group(1)
+
+          def resolve(source):
+              kind, _, arg = source.partition(":")
+              if kind == "catalog":
+                  return catalog_version(arg)
+              if kind == "file":
+                  return Path(arg).read_text(encoding="utf-8").strip()
+              if kind == "release-tag":
+                  return release_tag()
+              if kind == "central":
+                  return central_release(arg)
+              raise ValueError(f"unknown source {source}")
+
+          readme = readme_path.read_text(encoding="utf-8")
+          resolved = {}
+          for entry in spec:
+              if len(entry) != 3:
+                  errors.append(f"version line needs ALIAS COORDINATE SOURCE: {' '.join(entry)}")
+                  continue
+              alias, coord, source = entry
+              try:
+                  version = resolve(source)
+              except Exception as e:
+                  errors.append(f"{alias}: {e}")
+                  continue
+              resolved[alias] = version
+              if coord.startswith("plugin:"):
+                  plugin = coord[len("plugin:"):]
+                  patterns = [rf'id\("{re.escape(plugin)}"\)\s+version\s+"([^"]+)"']
+                  if plugin.startswith("org.jetbrains.kotlin."):
+                      short = plugin[len("org.jetbrains.kotlin."):]
+                      patterns.append(rf'kotlin\("{re.escape(short)}"\)\s+version\s+"([^"]+)"')
+              else:
+                  patterns = [rf'"{re.escape(coord)}:([^"]+)"']
+              found = [v for p in patterns for v in re.findall(p, readme)]
+              if not found:
+                  errors.append(f"{readme_path}: no version for {coord}")
+              for v in found:
+                  if v != version:
+                      errors.append(f"{readme_path}: {coord} is {v}, expected {version} ({source})")
+
+          pattern = re.compile(r"<!-- quickstart: (\S+) -->\s*```[a-z]*\n(.*?)```", re.S)
+          blocks = pattern.findall(readme)
+          for rel, block in blocks:
+              target = Path(rel)
+              if not target.is_file():
+                  errors.append(f"{rel}: file not found")
+              elif block.strip() not in target.read_text(encoding="utf-8"):
+                  errors.append(f"{rel}: README block is not in the file:\n{block}")
+
+          if errors:
+              print("README quick start is out of date:", file=sys.stderr)
+              for e in errors:
+                  print(f"- {e}", file=sys.stderr)
+              sys.exit(1)
+
+          args = " ".join(f"-Pquickstart.{a}={v}" for a, v in resolved.items())
+          for a, v in resolved.items():
+              print(f"{a} = {v}")
+          print(f"{len(blocks)} README blocks match their files.")
+          out = os.environ.get("GITHUB_OUTPUT")
+          if out:
+              with open(out, "a") as f:
+                  f.write(f"gradle-args={args}\n")
+          else:
+              print(args)
+          PY
+
+      - name: Setup Java and Gradle
+        uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@eaccdf98275bb882330dad8891d85543f75bb03f # pinned; update together with the action
+        with:
+          java-version: ${{ inputs.java-version }}
+          java-distribution: ${{ inputs.java-distribution }}
+
+      - name: Build and run the example
+        env:
+          EXAMPLE_DIR: ${{ inputs.example-dir }}
+          GRADLE_TASK: ${{ inputs.gradle-task }}
+          VERSION_ARGS: ${{ steps.versions.outputs.gradle-args }}
+        run: |
+          # shellcheck disable=SC2086
+          ./gradlew --no-daemon -p "$EXAMPLE_DIR" $VERSION_ARGS "$GRADLE_TASK"
