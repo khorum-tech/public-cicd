@@ -29,6 +29,7 @@ jobs:
 | [`gradle-task-commit.yml`](.github/workflows/gradle-task-commit.yml) | Run task and commit changes to PR |
 | [`gradle-codeql.yml`](.github/workflows/gradle-codeql.yml) | CodeQL security analysis (Java/Kotlin) |
 | [`gradle-coverage-upload.yml`](.github/workflows/gradle-coverage-upload.yml) | Kover report to Codecov, optional SonarCloud scan |
+| [`sonar-issues-report.yml`](.github/workflows/sonar-issues-report.yml) | Sonar issues for a PR in the job summary and one updated PR comment |
 | [`readme-quickstart.yml`](.github/workflows/readme-quickstart.yml) | Check a README quick start against real versions and run its example |
 
 ### Release and Publishing Workflows
@@ -74,7 +75,7 @@ jobs:
 - **[Gradle Workflows](docs/gradle-workflows.md)** - Build, test, and code quality workflows
 - **[Frontend Workflows](docs/frontend-workflows.md)** - Node.js, Bun, and Playwright testing
 - **[Infrastructure Workflows](docs/infrastructure-workflows.md)** - Docker, deployment, and utilities
-- **[Release Workflows](docs/release-workflows.md)** - Tag releases, Maven Central, Plugin Portal, CodeQL, coverage
+- **[Release Workflows](docs/release-workflows.md)** - Tag releases, Maven Central, Plugin Portal, CodeQL, coverage, Sonar issues
 
 ## Examples
 

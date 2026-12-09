@@ -5,6 +5,9 @@ name: Gradle Coverage Upload
 # that upload with a warning instead of failing the run.
 #
 # Secrets (optional): CODECOV_TOKEN, SONAR_TOKEN
+#
+# After a scan, the outputs sonar-project-key and sonar-ce-task-id (read from the scanner's
+# report-task.txt) can be passed to sonar-issues-report.yml to list the findings on the PR.
 
 on:
   workflow_call:
@@ -54,6 +57,11 @@ on:
         required: false
         type: string
         default: 'temurin'
+      sonar-report-task-file:
+        description: 'report-task.txt the Sonar scanner writes, read for the outputs'
+        required: false
+        type: string
+        default: 'build/sonar/report-task.txt'
       runs-on:
         description: 'Runner to use'
         required: false
@@ -64,11 +72,21 @@ on:
         required: false
       SONAR_TOKEN:
         required: false
+    outputs:
+      sonar-project-key:
+        description: 'Sonar project key of the scan. Empty when no scan ran.'
+        value: ${{ jobs.coverage.outputs.sonar-project-key }}
+      sonar-ce-task-id:
+        description: 'Sonar background task id of the scan. Empty when no scan ran.'
+        value: ${{ jobs.coverage.outputs.sonar-ce-task-id }}
 
 jobs:
   coverage:
     name: Coverage upload
     runs-on: ${{ inputs.runs-on }}
+    outputs:
+      sonar-project-key: ${{ steps.sonar-task.outputs.project-key }}
+      sonar-ce-task-id: ${{ steps.sonar-task.outputs.ce-task-id }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,3 +134,16 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: ./gradlew ${{ inputs.sonar-task }} --no-daemon ${{ inputs.gradle-args }}
+
+      - name: Read Sonar task
+        id: sonar-task
+        if: steps.tokens.outputs.sonar == 'true'
+        env:
+          REPORT_TASK_FILE: ${{ inputs.sonar-report-task-file }}
+        run: |
+          if [ ! -f "$REPORT_TASK_FILE" ]; then
+            echo "::warning::${REPORT_TASK_FILE} not found; the Sonar task outputs stay empty."
+            exit 0
+          fi
+          echo "project-key=$(sed -n 's/^projectKey=//p' "$REPORT_TASK_FILE")" >> "$GITHUB_OUTPUT"
+          echo "ce-task-id=$(sed -n 's/^ceTaskId=//p' "$REPORT_TASK_FILE")" >> "$GITHUB_OUTPUT"

@@ -265,3 +265,81 @@ jobs:
 | `sonar-enabled` | `false` | Run `./gradlew sonar` (needs the `org.sonarqube` plugin) |
 | `sonar-task` | `'sonar'` | Sonar task |
 | `ref` | `''` | Ref to check out (e.g. `main` for a baseline) |
+| `sonar-report-task-file` | `'build/sonar/report-task.txt'` | Scanner file read for the outputs below |
+
+Outputs: `sonar-project-key` and `sonar-ce-task-id`, read from the scanner's `report-task.txt`
+after a scan (empty when no scan ran). Pass them to `sonar-issues-report.yml` to list the
+findings on the PR.
+
+---
+
+## sonar-issues-report.yml
+
+Reads a pull request's open Sonar issues, the quality gate conditions it fails and the security
+hotspots still to review, writes them to the job summary and keeps one PR comment up to date with
+the same tables. The comment starts with a hidden `<!-- khorum-sonar-issues -->` marker and is
+edited on every run instead of posted again. On a push (no pull request) it reports the branch in
+the summary only.
+
+It waits for the analysis first: for the task in `ce-task-id` when given, otherwise until the
+project has nothing queued. `SONAR_TOKEN` is optional for public projects.
+
+After the coverage job:
+
+```yaml
+jobs:
+  coverage:
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-coverage-upload.yml@main
+    with:
+      sonar-enabled: true
+    secrets: inherit
+
+  sonar-issues:
+    needs: coverage
+    if: needs.coverage.outputs.sonar-project-key != ''
+    permissions:
+      pull-requests: write
+    uses: khorum-tech/public-cicd/.github/workflows/sonar-issues-report.yml@main
+    with:
+      project-key: ${{ needs.coverage.outputs.sonar-project-key }}
+      ce-task-id: ${{ needs.coverage.outputs.sonar-ce-task-id }}
+    secrets: inherit
+```
+
+For a project that SonarCloud analyses on its own (automatic analysis), give the key and leave
+`ce-task-id` out: `project-key: my-org_my-repo`.
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `project-key` | required | Sonar project key |
+| `ce-task-id` | `''` | Analysis task to wait for |
+| `host-url` | `'https://sonarcloud.io'` | Sonar server |
+| `pull-request` | `''` | PR number; empty uses the triggering PR |
+| `branch` | `''` | Branch reported when there is no PR; empty uses the triggering ref |
+| `max-issues` | `100` | Most issues listed |
+| `wait-timeout` | `300` | Seconds to wait for the analysis |
+| `pr-comment` | `true` | Create or update the PR comment |
+| `comment-marker` | `'khorum-sonar-issues'` | Marker that identifies the comment |
+
+Outputs: `issue-count`, `hotspot-count`, `quality-gate` (`OK`, `ERROR`, `WARN`, `NONE` or `UNKNOWN`).
+
+The comment looks like this:
+
+```markdown
+## Sonar: 2 open issues, quality gate failed
+
+[Open in Sonar](https://sonarcloud.io/summary/new_code?id=my-org_my-repo&pullRequest=12) for pull request #12, project `my-org_my-repo`, commit `abc1234`.
+
+### Quality gate conditions not met
+
+| Metric | Actual | Needed | Status |
+|---|---|---|---|
+| new_coverage | 52.3 | >= 80 | ERROR |
+
+### Open issues
+
+| Severity | Type | Location | Issue | Rule |
+|---|---|---|---|---|
+| CRITICAL | code smell | `src/main/kotlin/Foo.kt:14` | [Define a constant instead of duplicating "x" 4 times.](https://sonarcloud.io/project/issues?...) | kotlin:S1192 |
+| MAJOR | bug | `src/main/kotlin/Bar.kt:7` | [Remove this useless assignment.](https://sonarcloud.io/project/issues?...) | kotlin:S1854 |
+```
