@@ -134,9 +134,11 @@ jobs:
 | `environment` | `''` | GitHub environment for the publish job; its protection rules must pass first |
 | `ref` | `''` | Ref to check out |
 | `java-version` | `'21'` | Java version |
+| `website-update` | `true` | After a `release`, show the new version on khorum.org (see below) |
+| `website-package` | `''` | Names to update there; empty uses the `group:artifact` of each POM the release built |
 
 Secrets: `MAVEN_CENTRAL_USERNAME`, `MAVEN_CENTRAL_PASSWORD`, `GPG_SIGNING_KEY`,
-`GPG_SIGNING_PASSWORD` (all optional; each mode checks what it needs). Secrets stored in the
+`GPG_SIGNING_PASSWORD`, `KHORUM_WEBSITE_TOKEN` (all optional; each mode checks what it needs). Secrets stored in the
 `environment` only reach the job with `secrets: inherit`; secrets mapped by name come from the
 caller's repository or organization.
 
@@ -144,6 +146,7 @@ caller's repository or organization.
 |--------|-------------|
 | `maven-central` | `published`, `uploaded`, `snapshot`, `skipped` or `dry-run` |
 | `version` | Version from the version file |
+| `website-updated` | Packages whose version changed on khorum.org |
 
 ---
 
@@ -166,14 +169,61 @@ jobs:
     secrets: inherit
 ```
 
-Inputs match `gradle-maven-central-publish.yml` except there is no `snapshot-gradle-args`.
-Secrets: `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`, `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSWORD`.
-Output: `plugin-portal` (`published`, `validated`, `skipped` or `dry-run`) and `version`.
+Inputs match `gradle-maven-central-publish.yml` except there is no `snapshot-gradle-args`, and an
+empty `website-package` uses the plugin id of each plugin marker the release built.
+Secrets: `GRADLE_PUBLISH_KEY`, `GRADLE_PUBLISH_SECRET`, `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSWORD`,
+`KHORUM_WEBSITE_TOKEN`.
+Output: `plugin-portal` (`published`, `validated`, `skipped` or `dry-run`), `version` and
+`website-updated`.
 
 The Portal has no snapshots and never lets a version be published twice, so use `dry-run` or
 `validate` to test, and let Create Release cut the real version. The first publish of a new plugin
 id waits for the Portal's manual review. Pass `gradle_plugin_id` to `notify-discord.yml` to put the
 plugin id and a Plugin Portal link on the release card.
+
+---
+
+## website-version-update.yml
+
+Keeps khorum.org's version numbers current. After a successful `release`, both publish workflows
+call it for the packages they published: it sets `version` on the matching package entries in
+`apps.yaml` of `khorum-tech/khorum-website` and commits that straight to its `main`. The site deploys
+on that push and skips its test job for a one-commit, `apps.yaml`-only change (its build still checks
+the file). A package that `apps.yaml` doesn't list is skipped, so adding a library to the site is
+still a hand edit there; after that, releases keep its version current.
+
+It never fails a release: a missing `KHORUM_WEBSITE_TOKEN`, a token without access, a SNAPSHOT
+version or an unlisted package leaves a notice instead. `KHORUM_WEBSITE_TOKEN` is a fine-grained
+token with Contents read and write on `khorum-website`, kept as a khorum-tech organization secret
+and passed with `secrets: inherit`. Set `website-update: false` on a publish call to opt out.
+
+It commits directly rather than through a PR because `khorum-website` has auto-merge off and `main`
+unprotected: a PR would wait for a person, while a direct commit deploys at once and keeps the
+change to one line per package.
+
+To call it on its own (for example from an npm release):
+
+```yaml
+  website:
+    needs: publish
+    uses: khorum-tech/public-cicd/.github/workflows/website-version-update.yml@main
+    with:
+      registry: npm
+      packages: '@khorum/daidal-core'
+      version: ${{ needs.publish.outputs.version }}
+    secrets: inherit
+```
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `registry` | (required) | `maven-central`, `gradle-plugin-portal`, `npm` or `github`, as `apps.yaml` names it |
+| `packages` | (required) | Names as `apps.yaml` lists them, separated by spaces or new lines |
+| `version` | (required) | Released version, e.g. `1.4.0` |
+| `website-repo` | `'khorum-tech/khorum-website'` | Repository of the site |
+| `website-file` | `'apps.yaml'` | File that lists the packages |
+| `website-branch` | `'main'` | Branch to commit to |
+
+Output: `updated`, the packages whose version changed.
 
 ---
 

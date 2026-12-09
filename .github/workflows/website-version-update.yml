@@ -1,0 +1,212 @@
+name: Website Version Update
+
+# Sets the released version of one or more packages in khorum.org's list (apps.yaml in
+# khorum-tech/khorum-website) and commits it straight to that repository's main branch. That push
+# deploys khorum.org; the site's deploy skips its test job for a one-commit, apps.yaml-only push and
+# still checks the file in its build. Only packages already listed in apps.yaml (same registry and
+# name) change; anything else is skipped with a notice. The publish workflows call this after a
+# release, so a repository normally doesn't call it directly.
+#
+# Secret: KHORUM_WEBSITE_TOKEN, a fine-grained token with Contents read and write on khorum-website.
+# Without it the update skips with a notice; the release itself is never failed by this workflow.
+
+on:
+  workflow_call:
+    inputs:
+      registry:
+        description: 'Registry as apps.yaml names it: maven-central, gradle-plugin-portal, npm or github'
+        required: true
+        type: string
+      packages:
+        description: 'Package names as apps.yaml lists them (group:artifact, plugin id, ...), separated by spaces or new lines'
+        required: true
+        type: string
+      version:
+        description: 'Released version, such as 1.4.0'
+        required: true
+        type: string
+      website-repo:
+        description: 'Repository that holds the site'
+        required: false
+        type: string
+        default: 'khorum-tech/khorum-website'
+      website-file:
+        description: 'File that lists the packages'
+        required: false
+        type: string
+        default: 'apps.yaml'
+      website-branch:
+        description: 'Branch to commit to'
+        required: false
+        type: string
+        default: 'main'
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+    secrets:
+      KHORUM_WEBSITE_TOKEN:
+        required: false
+    outputs:
+      updated:
+        description: 'Package names whose version changed, separated by spaces. Empty when nothing changed.'
+        value: ${{ jobs.update.outputs.updated }}
+
+jobs:
+  update:
+    name: Website version
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      updated: ${{ steps.update.outputs.updated }}
+    steps:
+      - name: Update the version on the site
+        id: update
+        env:
+          GH_TOKEN: ${{ secrets.KHORUM_WEBSITE_TOKEN }}
+          REGISTRY: ${{ inputs.registry }}
+          PACKAGES: ${{ inputs.packages }}
+          VERSION: ${{ inputs.version }}
+          REPO: ${{ inputs.website-repo }}
+          FILE: ${{ inputs.website-file }}
+          BRANCH: ${{ inputs.website-branch }}
+          SOURCE: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "updated=" >> "$GITHUB_OUTPUT"
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::notice title=Site not updated::KHORUM_WEBSITE_TOKEN is not visible to ${SOURCE}, so ${REPO} keeps the old version."
+            exit 0
+          fi
+          # Same rule as the site's build: a released version only.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]] || [[ "$VERSION" == *SNAPSHOT* ]]; then
+            echo "::warning title=Site not updated::'${VERSION}' is not a released version, so the site keeps the old one."
+            exit 0
+          fi
+          read -r -a names <<< "$(echo "$PACKAGES" | tr '\n' ' ')"
+          if [ "${#names[@]}" -eq 0 ]; then
+            echo "::notice::No package names given; nothing to update."
+            exit 0
+          fi
+
+          script="$RUNNER_TEMP/set_versions.py"
+          cat > "$script" <<'PY'
+          """Set `version:` on the apps.yaml package entries that match a registry and name.
+
+          Usage: set_versions.py FILE REGISTRY VERSION NAME [NAME...]
+          Edits the text in place so comments and layout stay as they are. Prints each name it changed.
+          Exits 0 whether or not anything matched; names not listed in the file are reported on stderr.
+          """
+          import re
+          import sys
+
+          path, registry, version, *names = sys.argv[1:]
+          wanted = set(names)
+          lines = open(path, encoding="utf-8").read().split("\n")
+
+          item_start = re.compile(r"^(\s*)-\s+([A-Za-z_][\w-]*):\s*(.*)$")
+          key_line = re.compile(r"^(\s*)([A-Za-z_][\w-]*):\s*(.*)$")
+
+
+          def scalar(raw):
+              raw = raw.split(" #", 1)[0].strip()
+              if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
+                  return raw[1:-1]
+              return raw
+
+
+          def value(idx, start):
+              match = item_start.match(lines[idx]) if idx == start else key_line.match(lines[idx])
+              return scalar(match.group(3))
+
+
+          # Collect list items: each is (first line, last line, key indent, {key: line index}).
+          items = []
+          i = 0
+          while i < len(lines):
+              m = item_start.match(lines[i])
+              if not m:
+                  i += 1
+                  continue
+              dash = len(m.group(1))
+              key_indent = len(lines[i]) - len(lines[i][dash + 1:].lstrip(" "))
+              keys = {m.group(2): i}
+              j = i + 1
+              while j < len(lines):
+                  line = lines[j]
+                  if line.strip() == "" or line.lstrip().startswith("#"):
+                      j += 1
+                      continue
+                  indent = len(line) - len(line.lstrip(" "))
+                  if indent <= dash:
+                      break
+                  k = key_line.match(line)
+                  if k and indent == key_indent:
+                      keys[k.group(2)] = j
+                  j += 1
+              items.append((i, j, key_indent, keys))
+              i += 1
+
+          changed = []
+          edits = []  # (line index, replacement or None, insert-after text or None)
+          for start, end, key_indent, keys in items:
+              if "registry" not in keys or "name" not in keys:
+                  continue
+              reg = value(keys["registry"], start)
+              nm = value(keys["name"], start)
+              if reg != registry or nm not in wanted:
+                  continue
+              wanted.discard(nm)
+              new = " " * key_indent + f'version: "{version}"'
+              if "version" in keys:
+                  idx = keys["version"]
+                  if value(idx, start) == version:
+                      continue
+                  edits.append((idx, new, None))
+              else:
+                  edits.append((keys["name"], None, new))
+              changed.append(nm)
+
+          for idx, replacement, insert in sorted(edits, key=lambda e: e[0], reverse=True):
+              if replacement is not None:
+                  lines[idx] = replacement
+              else:
+                  lines.insert(idx + 1, insert)
+
+          if changed:
+              open(path, "w", encoding="utf-8").write("\n".join(lines))
+          for nm in changed:
+              print(nm)
+          for nm in sorted(wanted):
+              print(f"not listed: {registry} {nm}", file=sys.stderr)
+          PY
+
+          work="$RUNNER_TEMP/site"
+          mkdir -p "$work"
+          for attempt in 1 2 3; do
+            meta=$(gh api "repos/${REPO}/contents/${FILE}?ref=${BRANCH}") || {
+              echo "::warning title=Site not updated::Could not read ${FILE} from ${REPO} with KHORUM_WEBSITE_TOKEN. The token needs Contents read and write on ${REPO}."
+              exit 0
+            }
+            sha=$(jq -r '.sha' <<<"$meta")
+            jq -r '.content' <<<"$meta" | base64 -d > "$work/file"
+            changed=$(python3 -I "$script" "$work/file" "$REGISTRY" "$VERSION" "${names[@]}")
+            if [ -z "$changed" ]; then
+              echo "Nothing to change: ${REPO} already shows ${VERSION}, or none of these packages are listed there."
+              exit 0
+            fi
+            short=$(echo "$changed" | sed 's/.*://' | paste -sd, - | sed 's/,/, /g')
+            payload=$(jq -n --arg message "Show ${short} ${VERSION} on khorum.org" --arg sha "$sha" --arg branch "$BRANCH" \
+              --rawfile file "$work/file" '{message: $message, sha: $sha, branch: $branch, content: ($file | @base64)}')
+            if gh api -X PUT "repos/${REPO}/contents/${FILE}" --input - <<<"$payload" > /dev/null; then
+              echo "updated=$(echo "$changed" | paste -sd' ' -)" >> "$GITHUB_OUTPUT"
+              {
+                echo "### khorum.org"
+                echo "Set ${VERSION} for: $(echo "$changed" | paste -sd, - | sed 's/,/, /g'). The push to ${REPO} deploys the site."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::notice::${FILE} changed while updating (attempt ${attempt}); trying again."
+            sleep $((attempt * 3))
+          done
+          echo "::warning title=Site not updated::Could not commit to ${REPO} after 3 tries."

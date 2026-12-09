@@ -41,6 +41,7 @@ jobs:
 | [`gradle-maven-central-publish.yml`](.github/workflows/gradle-maven-central-publish.yml) | Maven Central via vanniktech: dry-run, snapshot, upload, release |
 | [`gradle-plugin-portal-publish.yml`](.github/workflows/gradle-plugin-portal-publish.yml) | Gradle Plugin Portal: dry-run, validate, release |
 | [`github-release.yml`](.github/workflows/github-release.yml) | GitHub release with notes since the previous tag |
+| [`website-version-update.yml`](.github/workflows/website-version-update.yml) | Set a released version on khorum.org (the publish workflows call it after a release) |
 
 ### Frontend Workflows
 
