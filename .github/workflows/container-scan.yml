@@ -1,0 +1,133 @@
+name: Container Image Scan
+
+# Scans an image in a registry with Trivy and reports the findings split into OS packages (the
+# base image) and libraries (the app's dependencies). Report-only unless `fail-on` is set.
+# With `upload-sarif` the caller must grant `security-events: write` (plus `contents: read` and
+# `actions: read`). To scan an image that only exists in a job's Docker daemon, use the
+# trivy-image-scan action in that job instead.
+
+on:
+  workflow_call:
+    inputs:
+      image-ref:
+        description: 'Image to scan (e.g. docker.io/user/app:latest or user/app@sha256:...)'
+        required: true
+        type: string
+      registry:
+        description: 'Registry to log in to when REGISTRY_USERNAME and REGISTRY_TOKEN are passed'
+        required: false
+        type: string
+        default: 'docker.io'
+      severity:
+        description: 'Severities to report (comma-separated)'
+        required: false
+        type: string
+        default: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+      ignore-unfixed:
+        description: 'Leave out findings that have no fixed version yet'
+        required: false
+        type: boolean
+        default: false
+      fail-on:
+        description: 'Severities that fail the job (e.g. CRITICAL,HIGH). Empty reports only.'
+        required: false
+        type: string
+        default: ''
+      fail-on-pkg-types:
+        description: 'Which findings can fail the job: os, library, or os,library'
+        required: false
+        type: string
+        default: 'os,library'
+      fail-on-fixable-only:
+        description: 'Only findings with a fixed version can fail the job'
+        required: false
+        type: boolean
+        default: true
+      trivyignores:
+        description: 'Comma-separated paths to .trivyignore files in the calling repository'
+        required: false
+        type: string
+        default: ''
+      upload-sarif:
+        description: 'Upload the findings to GitHub code scanning'
+        required: false
+        type: boolean
+        default: false
+      sarif-category:
+        description: 'Code scanning category, to keep several images apart'
+        required: false
+        type: string
+        default: 'container-image'
+      report-name:
+        description: 'Name of the attached Trivy JSON report'
+        required: false
+        type: string
+        default: 'trivy-image-report'
+      trivy-version:
+        description: 'Trivy version to install'
+        required: false
+        type: string
+        default: 'v0.77.0'
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+    outputs:
+      os-total:
+        description: 'Findings in OS packages'
+        value: ${{ jobs.scan.outputs.os-total }}
+      library-total:
+        description: 'Findings in application libraries'
+        value: ${{ jobs.scan.outputs.library-total }}
+      critical:
+        description: 'CRITICAL findings'
+        value: ${{ jobs.scan.outputs.critical }}
+      high:
+        description: 'HIGH findings'
+        value: ${{ jobs.scan.outputs.high }}
+    secrets:
+      REGISTRY_USERNAME:
+        required: false
+      REGISTRY_TOKEN:
+        required: false
+
+jobs:
+  scan:
+    name: Scan ${{ inputs.image-ref }}
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      os-total: ${{ steps.scan.outputs.os-total }}
+      library-total: ${{ steps.scan.outputs.library-total }}
+      critical: ${{ steps.scan.outputs.critical }}
+      high: ${{ steps.scan.outputs.high }}
+    env:
+      REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+    steps:
+      # Needed for .trivyignore files and so code scanning can tie the results to a commit.
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Log in to registry
+        if: env.REGISTRY_USERNAME != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
+
+      - name: Scan image
+        id: scan
+        uses: khorum-tech/public-cicd/.github/actions/trivy-image-scan@bb64ce3355da5fb787105b251eca1509199e1cb2 # pinned; update together with the action
+        with:
+          image-ref: ${{ inputs.image-ref }}
+          severity: ${{ inputs.severity }}
+          ignore-unfixed: ${{ inputs.ignore-unfixed }}
+          fail-on: ${{ inputs.fail-on }}
+          fail-on-pkg-types: ${{ inputs.fail-on-pkg-types }}
+          fail-on-fixable-only: ${{ inputs.fail-on-fixable-only }}
+          trivyignores: ${{ inputs.trivyignores }}
+          upload-sarif: ${{ inputs.upload-sarif }}
+          sarif-category: ${{ inputs.sarif-category }}
+          report-name: ${{ inputs.report-name }}
+          trivy-version: ${{ inputs.trivy-version }}

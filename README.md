@@ -58,6 +58,7 @@ jobs:
 |----------|-------------|
 | [`check-changes.yml`](.github/workflows/check-changes.yml) | Detect file changes with patterns |
 | [`docker-build-push.yml`](.github/workflows/docker-build-push.yml) | Build and push Docker images |
+| [`container-scan.yml`](.github/workflows/container-scan.yml) | Trivy scan of a container image, split into OS packages and libraries |
 | [`deploy-digitalocean-ssh.yml`](.github/workflows/deploy-digitalocean-ssh.yml) | SSH deployment to DigitalOcean |
 | [`version-bump.yml`](.github/workflows/version-bump.yml) | Bump version and commit (to a set branch, optionally only if it matches a released version) |
 | [`notify-discord.yml`](.github/workflows/notify-discord.yml) | Discord notifications |
@@ -70,6 +71,7 @@ jobs:
 | [`setup-node`](.github/actions/setup-node/action.yml) | Setup Node.js with npm caching |
 | [`setup-bun`](.github/actions/setup-bun/action.yml) | Setup Bun with caching |
 | [`check-path-changes`](.github/actions/check-path-changes/action.yml) | Check if specific paths changed |
+| [`trivy-image-scan`](.github/actions/trivy-image-scan/action.yml) | Trivy scan of an image in a registry or the job's Docker daemon |
 
 ## Documentation
 
@@ -95,6 +97,7 @@ See the [`examples/`](examples/) directory for complete workflow examples:
 | [`release-gradle-plugin.yml`](examples/release-gradle-plugin.yml) | Publish a Gradle plugin release to the Plugin Portal, then bump the version |
 | [`publish-gradle-plugin-manual.yml`](examples/publish-gradle-plugin-manual.yml) | By-hand Gradle plugin publish trigger (dry-run, validate) |
 | [`frontend-only.yml`](examples/frontend-only.yml) | Frontend-only project |
+| [`container-scan.yml`](examples/container-scan.yml) | Weekly scan of a published container image |
 
 ## Using Composite Actions
 

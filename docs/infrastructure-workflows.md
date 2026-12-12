@@ -1,6 +1,6 @@
 # Infrastructure Workflows
 
-Reusable workflows for change detection, Docker builds, deployments, version management, and notifications.
+Reusable workflows for change detection, Docker builds, container image scans, deployments, version management, and notifications.
 
 ## check-changes.yml
 
@@ -104,6 +104,80 @@ jobs:
 | `version` | Version from VERSION file |
 | `image-digest` | Image digest |
 | `image-tags` | Image tags |
+
+---
+
+## container-scan.yml
+
+Scan a container image in a registry with [Trivy](https://trivy.dev). The job summary splits the
+findings into **OS packages** (they come from the base image, so a newer or hardened base fixes
+them) and **libraries** (the app's own dependencies, fixed by version bumps). It reports only,
+unless `fail-on` is set.
+
+```yaml
+jobs:
+  scan:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write   # only needed with upload-sarif
+    uses: khorum-tech/public-cicd/.github/workflows/container-scan.yml@main
+    with:
+      image-ref: 'docker.io/username/my-app:latest'
+      upload-sarif: true
+      fail-on: 'CRITICAL,HIGH'
+      fail-on-pkg-types: 'os'
+```
+
+### Inputs
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `image-ref` | (required) | Image to scan (`user/app:tag` or `user/app@sha256:...`) |
+| `registry` | `'docker.io'` | Registry to log in to when the secrets are passed |
+| `severity` | all | Severities to report (comma-separated) |
+| `ignore-unfixed` | `false` | Leave out findings with no fixed version yet |
+| `fail-on` | `''` | Severities that fail the job (e.g. `CRITICAL,HIGH`); empty reports only |
+| `fail-on-pkg-types` | `'os,library'` | Which findings can fail the job: `os`, `library`, or both |
+| `fail-on-fixable-only` | `true` | Only findings with a fixed version can fail the job |
+| `trivyignores` | `''` | Comma-separated paths to `.trivyignore` files in the calling repository |
+| `upload-sarif` | `false` | Send the findings to GitHub code scanning (Security tab) |
+| `sarif-category` | `'container-image'` | Code scanning category, to keep several images apart |
+| `report-name` | `'trivy-image-report'` | Name of the attached Trivy JSON report |
+| `trivy-version` | `'v0.77.0'` | Trivy version to install |
+| `runs-on` | `'ubuntu-latest'` | Runner |
+
+### Secrets
+
+| Secret | Required | Description |
+|--------|----------|-------------|
+| `REGISTRY_USERNAME` | No | Registry username, for private images |
+| `REGISTRY_TOKEN` | No | Registry token/password, for private images |
+
+### Outputs
+
+| Output | Description |
+|--------|-------------|
+| `os-total` | Findings in OS packages |
+| `library-total` | Findings in application libraries |
+| `critical` | CRITICAL findings |
+| `high` | HIGH findings |
+
+### Scanning an image built in the same job
+
+A reusable workflow runs in its own job, so it can't see an image that only exists in another
+job's Docker daemon (for example one built by Jib's `jibDockerBuild` in a PR). Use the
+`trivy-image-scan` action as a step in that job; it takes the same scan and `fail-on` inputs:
+
+```yaml
+      - name: Build image
+        run: ./gradlew :app:jibDockerBuild -Djib.to.image=my-app:local
+
+      - name: Scan image
+        uses: khorum-tech/public-cicd/.github/actions/trivy-image-scan@main
+        with:
+          image-ref: my-app:local
+```
 
 ---
 

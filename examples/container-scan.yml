@@ -1,0 +1,24 @@
+# Example: Container image scan
+# Scans the published image every week (new CVEs appear without any code change) and on demand,
+# and sends the findings to the repository's Security tab. Report-only until `fail-on` is set.
+
+name: Container Scan
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+jobs:
+  scan:
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: khorum-tech/public-cicd/.github/workflows/container-scan.yml@main
+    with:
+      image-ref: 'docker.io/myuser/myapp:latest'
+      upload-sarif: true
+      # Fail only on base-image findings that already have a fix:
+      # fail-on: 'CRITICAL,HIGH'
+      # fail-on-pkg-types: 'os'
