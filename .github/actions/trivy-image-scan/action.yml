@@ -1,0 +1,154 @@
+name: 'Trivy Image Scan'
+description: 'Scans a container image with Trivy, splits the findings into OS packages and libraries, and can fail the job on chosen severities'
+
+# Works on an image in a registry or one already in the runner's Docker daemon (e.g. built by Jib's
+# jibDockerBuild earlier in the same job). Log in to the registry first when the image is private.
+# With upload-sarif the job needs `security-events: write`.
+
+inputs:
+  image-ref:
+    description: 'Image to scan (e.g. docker.io/user/app:1.2.3, user/app@sha256:..., or a local tag)'
+    required: true
+  severity:
+    description: 'Severities to report (comma-separated)'
+    required: false
+    default: 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL'
+  ignore-unfixed:
+    description: 'Leave out findings that have no fixed version yet'
+    required: false
+    default: 'false'
+  fail-on:
+    description: 'Severities that fail the job (comma-separated, e.g. CRITICAL,HIGH). Empty reports only.'
+    required: false
+    default: ''
+  fail-on-pkg-types:
+    description: 'Which findings can fail the job: os, library, or os,library'
+    required: false
+    default: 'os,library'
+  fail-on-fixable-only:
+    description: 'Only findings with a fixed version can fail the job'
+    required: false
+    default: 'true'
+  trivyignores:
+    description: 'Comma-separated paths to .trivyignore files in the repository (checkout needed)'
+    required: false
+    default: ''
+  upload-sarif:
+    description: 'Upload the findings to GitHub code scanning (needs security-events: write)'
+    required: false
+    default: 'false'
+  sarif-category:
+    description: 'Code scanning category, to keep several images apart'
+    required: false
+    default: 'container-image'
+  upload-report:
+    description: 'Attach the full Trivy JSON report to the run'
+    required: false
+    default: 'true'
+  report-name:
+    description: 'Name of the attached report artifact'
+    required: false
+    default: 'trivy-image-report'
+  trivy-version:
+    description: 'Trivy version to install'
+    required: false
+    default: 'v0.77.0'
+  timeout:
+    description: 'Scan timeout'
+    required: false
+    default: '10m0s'
+
+outputs:
+  os-total:
+    description: 'Findings in OS packages'
+    value: ${{ steps.summary.outputs.os-total }}
+  library-total:
+    description: 'Findings in application libraries (jars, npm packages, ...)'
+    value: ${{ steps.summary.outputs.library-total }}
+  critical:
+    description: 'CRITICAL findings'
+    value: ${{ steps.summary.outputs.critical }}
+  high:
+    description: 'HIGH findings'
+    value: ${{ steps.summary.outputs.high }}
+  gate-failed:
+    description: "'true' when findings matched fail-on"
+    value: ${{ steps.summary.outputs.gate-failed }}
+  report-path:
+    description: 'Path of the Trivy JSON report on the runner'
+    value: ${{ steps.paths.outputs.json }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Pick report paths
+      id: paths
+      shell: bash
+      env:
+        REPORT_DIR: ${{ runner.temp }}/trivy-image-scan
+      run: |
+        mkdir -p "$REPORT_DIR"
+        echo "json=$REPORT_DIR/results.json" >> "$GITHUB_OUTPUT"
+        echo "sarif=$REPORT_DIR/results.sarif" >> "$GITHUB_OUTPUT"
+
+    # exit-code stays 0 here; the last step decides whether the job fails, after the reports are out.
+    - name: Scan image with Trivy
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        scan-type: image
+        image-ref: ${{ inputs.image-ref }}
+        scanners: vuln
+        format: json
+        output: ${{ steps.paths.outputs.json }}
+        exit-code: '0'
+        severity: ${{ inputs.severity }}
+        ignore-unfixed: ${{ inputs.ignore-unfixed }}
+        trivyignores: ${{ inputs.trivyignores }}
+        hide-progress: 'true'
+        timeout: ${{ inputs.timeout }}
+        version: ${{ inputs.trivy-version }}
+
+    - name: Summarize findings
+      id: summary
+      shell: bash
+      env:
+        REPORT: ${{ steps.paths.outputs.json }}
+        IMAGE_REF: ${{ inputs.image-ref }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        FAIL_ON_PKG_TYPES: ${{ inputs.fail-on-pkg-types }}
+        FAIL_ON_FIXABLE_ONLY: ${{ inputs.fail-on-fixable-only }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/summarize.sh"
+
+    - name: Convert report to SARIF
+      if: inputs.upload-sarif == 'true'
+      shell: bash
+      env:
+        REPORT: ${{ steps.paths.outputs.json }}
+        SARIF: ${{ steps.paths.outputs.sarif }}
+      run: trivy convert --format sarif --output "$SARIF" "$REPORT"
+
+    - name: Upload SARIF to code scanning
+      if: inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      with:
+        sarif_file: ${{ steps.paths.outputs.sarif }}
+        category: ${{ inputs.sarif-category }}
+
+    - name: Attach Trivy report
+      if: inputs.upload-report == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.report-name }}
+        path: ${{ steps.paths.outputs.json }}
+        retention-days: 14
+
+    - name: Fail on blocking findings
+      if: steps.summary.outputs.gate-failed == 'true'
+      shell: bash
+      env:
+        BLOCKING: ${{ steps.summary.outputs.blocking }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        echo "::error::$BLOCKING finding(s) match fail-on ($FAIL_ON). See the job summary."
+        exit 1
