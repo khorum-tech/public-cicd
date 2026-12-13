@@ -1,0 +1,539 @@
+name: Security Scan
+
+# Finds known vulnerabilities in a repository's dependencies with OSV-Scanner (lockfiles, package
+# manifests and gradle/verification-metadata.xml) and, when `image-ref` is set, in a published
+# container image with Trivy. One report goes to three places:
+#   - the job summary, always;
+#   - on a pull request, one PR comment that is edited on each run, marking which findings the
+#     pull request adds compared with its base branch;
+#   - on any other run (schedule, release tag, manual), one open "Security scan" issue that is kept
+#     up to date, gets a short comment when the findings change, and is closed when a run is clean.
+# With `upload-sarif` the findings also go to the repository's Security tab (code scanning).
+# For a Gradle build it first sends the resolved dependency graph to GitHub, so Dependabot alerts
+# cover transitive dependencies too.
+#
+# Report-only unless `fail-on` is set. On a pull request `fail-on` counts only the findings it adds.
+#
+# Permissions for the calling job:
+#   contents: write         dependency graph submission (read is enough with gradle-dependency-graph: false)
+#   security-events: write  SARIF upload
+#   actions: read           SARIF upload on a private repository
+#   pull-requests: write    PR comment
+#   issues: write           the "Security scan" issue
+# A missing permission (or a fork PR's read-only token) makes that step warn; the scan still runs.
+
+on:
+  workflow_call:
+    inputs:
+      scan-path:
+        description: 'Directory to scan, recursively'
+        required: false
+        type: string
+        default: '.'
+      gradle-dependency-graph:
+        description: 'Submit the Gradle dependency graph to GitHub when the repository has a Gradle wrapper'
+        required: false
+        type: boolean
+        default: true
+      gradle-build-root:
+        description: 'Directory of the Gradle build (where gradlew is)'
+        required: false
+        type: string
+        default: '.'
+      java-version:
+        description: 'JDK used to resolve the Gradle dependency graph'
+        required: false
+        type: string
+        default: '21'
+      java-distribution:
+        description: 'JDK distribution'
+        required: false
+        type: string
+        default: 'temurin'
+      image-ref:
+        description: 'Published image to scan with Trivy as well (e.g. docker.io/user/app:latest). Empty skips it.'
+        required: false
+        type: string
+        default: ''
+      registry:
+        description: 'Registry to log in to when REGISTRY_USERNAME and REGISTRY_TOKEN are passed'
+        required: false
+        type: string
+        default: 'docker.io'
+      image-ignore-unfixed:
+        description: 'Leave image findings that have no fixed version yet out of the report'
+        required: false
+        type: boolean
+        default: false
+      fail-on:
+        description: 'Severities that fail the job (e.g. CRITICAL,HIGH). Empty reports only.'
+        required: false
+        type: string
+        default: ''
+      upload-sarif:
+        description: 'Upload the findings to GitHub code scanning (the Security tab)'
+        required: false
+        type: boolean
+        default: true
+      pr-comment:
+        description: 'On a pull request, create or update the report comment'
+        required: false
+        type: boolean
+        default: true
+      report-issue:
+        description: 'Outside pull requests, keep one open issue with the findings and close it when clean'
+        required: false
+        type: boolean
+        default: true
+      issue-title:
+        description: 'Title of the findings issue'
+        required: false
+        type: string
+        default: 'Security scan'
+      report-marker:
+        description: 'Hidden marker that identifies the comment and the issue. Change it only to keep two reports apart.'
+        required: false
+        type: string
+        default: 'khorum-security-scan'
+      max-findings:
+        description: 'Most findings to list per table'
+        required: false
+        type: number
+        default: 100
+      trivy-version:
+        description: 'Trivy version for the image scan'
+        required: false
+        type: string
+        default: 'v0.77.0'
+      runs-on:
+        description: 'Runner to use'
+        required: false
+        type: string
+        default: 'ubuntu-latest'
+    outputs:
+      total:
+        description: 'Findings in the report (dependencies and image)'
+        value: ${{ jobs.scan.outputs.total }}
+      new:
+        description: 'Dependency findings a pull request adds (0 outside pull requests)'
+        value: ${{ jobs.scan.outputs.new }}
+      critical:
+        description: 'CRITICAL findings'
+        value: ${{ jobs.scan.outputs.critical }}
+      high:
+        description: 'HIGH findings'
+        value: ${{ jobs.scan.outputs.high }}
+    secrets:
+      REGISTRY_USERNAME:
+        required: false
+      REGISTRY_TOKEN:
+        required: false
+
+env:
+  # Bump both together: the checksum is from the release's osv-scanner_SHA256SUMS file.
+  OSV_SCANNER_VERSION: 'v2.7.1'
+  OSV_SCANNER_SHA256: 'fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8'
+
+jobs:
+  scan:
+    name: Security scan
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      total: ${{ steps.report.outputs.total }}
+      new: ${{ steps.report.outputs.new }}
+      critical: ${{ steps.report.outputs.critical }}
+      high: ${{ steps.report.outputs.high }}
+    env:
+      REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+      WORK: ${{ github.workspace }}/../security-scan
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for a Gradle build
+        id: gradle
+        env:
+          BUILD_ROOT: ${{ inputs.gradle-build-root }}
+          WANTED: ${{ inputs.gradle-dependency-graph }}
+        run: |
+          if [ "$WANTED" = true ] && [ -f "$BUILD_ROOT/gradlew" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up JDK ${{ inputs.java-version }}
+        if: steps.gradle.outputs.present == 'true'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: ${{ inputs.java-distribution }}
+          java-version: ${{ inputs.java-version }}
+
+      # Lets Dependabot alerts see transitive dependencies, which Gradle manifests alone don't show.
+      - name: Submit the Gradle dependency graph
+        if: steps.gradle.outputs.present == 'true'
+        continue-on-error: true
+        uses: gradle/actions/dependency-submission@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          build-root-directory: ${{ inputs.gradle-build-root }}
+          # v6 defaults to the proprietary 'enhanced' cache provider; 'basic' is the open-source one.
+          cache-provider: basic
+          add-job-summary: 'never'
+
+      - name: Install OSV-Scanner
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK/bin"
+          curl -sSfL --retry 3 -o "$WORK/bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $WORK/bin/osv-scanner" | sha256sum -c -
+          chmod +x "$WORK/bin/osv-scanner"
+          echo "$WORK/bin" >> "$GITHUB_PATH"
+
+      - name: Scan dependencies
+        env:
+          SCAN_PATH: ${{ inputs.scan-path }}
+          UPLOAD_SARIF: ${{ inputs.upload-sarif }}
+        run: |
+          set -euo pipefail
+          # Exit codes: 0 nothing found, 1 vulnerabilities found, 128 no packages found.
+          scan() {
+            local format="$1" out="$2" dir="$3" code=0
+            osv-scanner scan source --format="$format" --output="$out" -r "$dir" || code=$?
+            case "$code" in
+              0|1) ;;
+              128) echo "::notice::OSV-Scanner found no packages in ${dir}."; echo '{"results":[]}' > "$out" ;;
+              *) echo "::error::OSV-Scanner failed (exit ${code}) on ${dir}."; exit 1 ;;
+            esac
+          }
+          scan json "$WORK/head.json" "$SCAN_PATH"
+          if [ "$UPLOAD_SARIF" = true ]; then
+            scan sarif "$WORK/osv.sarif" "$SCAN_PATH"
+          fi
+
+      # The base branch's findings, to tell which ones the pull request adds.
+      - name: Scan the base branch
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SCAN_PATH: ${{ inputs.scan-path }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git worktree add --detach "$WORK/base" FETCH_HEAD
+          code=0
+          (cd "$WORK/base" && osv-scanner scan source --format=json --output="$WORK/base.json" -r "$SCAN_PATH") || code=$?
+          case "$code" in
+            0|1) ;;
+            128) echo '{"results":[]}' > "$WORK/base.json" ;;
+            *) echo "::warning::Could not scan the base branch (exit ${code}); every finding shows as existing."; echo 'null' > "$WORK/base.json" ;;
+          esac
+          git worktree remove --force "$WORK/base"
+
+      - name: Upload dependency SARIF to code scanning
+        if: inputs.upload-sarif
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: ${{ env.WORK }}/osv.sarif
+          category: osv-scanner
+
+      - name: Log in to registry
+        if: inputs.image-ref != '' && env.REGISTRY_USERNAME != ''
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_TOKEN }}
+
+      - name: Scan image
+        id: image
+        if: inputs.image-ref != ''
+        continue-on-error: true
+        uses: khorum-tech/public-cicd/.github/actions/trivy-image-scan@bb64ce3355da5fb787105b251eca1509199e1cb2 # pinned; update together with the action
+        with:
+          image-ref: ${{ inputs.image-ref }}
+          ignore-unfixed: ${{ inputs.image-ignore-unfixed }}
+          upload-sarif: ${{ inputs.upload-sarif }}
+          sarif-category: security-scan-image
+          upload-report: 'false'
+          trivy-version: ${{ inputs.trivy-version }}
+
+      - name: Build the report
+        id: report
+        env:
+          HEAD_JSON: ${{ env.WORK }}/head.json
+          BASE_JSON: ${{ env.WORK }}/base.json
+          IMAGE_JSON: ${{ steps.image.outputs.report-path }}
+          IMAGE_REF: ${{ inputs.image-ref }}
+          IMAGE_OUTCOME: ${{ steps.image.outcome }}
+          MARKER: ${{ inputs.report-marker }}
+          MAX: ${{ inputs.max-findings }}
+          IS_PR: ${{ github.event_name == 'pull_request' || github.event_name == 'pull_request_target' }}
+          FAIL_ON: ${{ inputs.fail-on }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SECURITY_URL: ${{ github.server_url }}/${{ github.repository }}/security/code-scanning
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT: ${{ github.event_name }}
+          BODY_FILE: ${{ env.WORK }}/report.md
+        run: |
+          set -euo pipefail
+
+          # One row per advisory group and package: key, severity, ecosystem, package, version, id, aliases, fixed, source.
+          rows() {
+            jq -c --arg ws "$GITHUB_WORKSPACE/" '
+              def sev($score; $db):
+                ($score | tonumber? // null) as $n
+                | if $n != null then
+                    (if $n >= 9 then "CRITICAL" elif $n >= 7 then "HIGH" elif $n >= 4 then "MEDIUM" elif $n > 0 then "LOW" else "UNKNOWN" end)
+                  else
+                    ($db // "" | ascii_upcase | if . == "MODERATE" then "MEDIUM" elif . == "" then "UNKNOWN" else . end)
+                  end;
+              [ (.results // [])[] as $r
+                | ($r.packages // [])[] as $p
+                | ($p.groups // [ ($p.vulnerabilities // [])[] | {ids: [.id], aliases: (.aliases // []), max_severity: ""} ])[] as $g
+                | [ ($p.vulnerabilities // [])[] | select(.id as $id | $g.ids | index($id)) ] as $vs
+                | {
+                    key: "\($p.package.ecosystem)|\($p.package.name)|\($g.ids[0])",
+                    severity: sev($g.max_severity; ($vs | map(.database_specific.severity // empty) | first)),
+                    ecosystem: $p.package.ecosystem,
+                    package: $p.package.name,
+                    version: ($p.package.version // "-"),
+                    id: $g.ids[0],
+                    cve: ([($g.aliases // [])[], ($vs | map(.aliases // []) | add // [])[]] | map(select(startswith("CVE-"))) | unique | first // ""),
+                    fixed: ([ $vs[] | (.affected // [])[] | select(.package.name == $p.package.name) | (.ranges // [])[] | (.events // [])[] | .fixed // empty ] | unique | .[:3] | join(", ")),
+                    source: ($r.source.path // "" | ltrimstr($ws))
+                  }
+              ] | unique_by(.key)
+            ' "$1"
+          }
+
+          head_rows=$(rows "$HEAD_JSON")
+          new_keys='[]'
+          if [ "$IS_PR" = true ] && [ -f "$BASE_JSON" ] && [ "$(cat "$BASE_JSON")" != 'null' ]; then
+            base_keys=$(rows "$BASE_JSON" | jq -c 'map(.key)')
+            new_keys=$(jq -c --argjson base "$base_keys" 'map(.key) - $base' <<<"$head_rows")
+          fi
+          head_rows=$(jq -c --argjson new "$new_keys" '
+            def rank: {"CRITICAL":0,"HIGH":1,"MEDIUM":2,"LOW":3}[.] // 4;
+            map(. + {new: (.key as $k | $new | index($k) != null)})
+            | sort_by((if .new then 0 else 1 end), (.severity | rank), .package)
+          ' <<<"$head_rows")
+
+          image_rows='[]'
+          if [ -n "$IMAGE_REF" ] && [ -n "$IMAGE_JSON" ] && [ -f "$IMAGE_JSON" ]; then
+            image_rows=$(jq -c '
+              def rank: {"CRITICAL":0,"HIGH":1,"MEDIUM":2,"LOW":3}[.] // 4;
+              [ (.Results // [])[] as $r | ($r.Vulnerabilities // [])[]
+                | { key: "image|\(.PkgName)|\(.VulnerabilityID)",
+                    severity: (.Severity // "UNKNOWN"),
+                    layer: (if $r.Class == "os-pkgs" then "OS" else "library" end),
+                    package: .PkgName, version: (.InstalledVersion // "-"),
+                    id: .VulnerabilityID, fixed: (.FixedVersion // "") } ]
+              | unique_by(.key) | sort_by((.severity | rank), .package)
+            ' "$IMAGE_JSON")
+          fi
+
+          count() { jq --arg s "$2" '[.[] | select(.severity == $s)] | length' <<<"$1"; }
+          dep_total=$(jq 'length' <<<"$head_rows")
+          new_total=$(jq '[.[] | select(.new)] | length' <<<"$head_rows")
+          img_total=$(jq 'length' <<<"$image_rows")
+          all=$(jq -c -s 'add' <(echo "$head_rows") <(echo "$image_rows"))
+          total=$((dep_total + img_total))
+          critical=$(count "$all" CRITICAL)
+          high=$(count "$all" HIGH)
+
+          cell='def cell: tostring | gsub("\\|"; "\\|") | gsub("[\r\n]+"; " ");'
+          {
+            echo "<!-- ${MARKER} -->"
+            echo "## Security scan"
+            echo
+            if [ "$total" -eq 0 ]; then
+              echo "No known vulnerabilities in the dependencies${IMAGE_REF:+ or in \`${IMAGE_REF}\`}."
+            else
+              summary="**${total}** known vulnerabilit$([ "$total" -eq 1 ] && echo y || echo ies)"
+              summary+=": ${critical} critical, ${high} high, $(count "$all" MEDIUM) medium, $(count "$all" LOW) low"
+              other=$(( total - critical - high - $(count "$all" MEDIUM) - $(count "$all" LOW) ))
+              [ "$other" -gt 0 ] && summary+=", ${other} unrated"
+              echo "${summary}."
+              if [ "$IS_PR" = true ]; then
+                echo
+                if [ "$new_total" -gt 0 ]; then
+                  echo "**This pull request adds ${new_total}.** The rest are already on the base branch."
+                else
+                  echo "This pull request adds none; they are all on the base branch already."
+                fi
+              fi
+            fi
+            if [ "$dep_total" -gt 0 ]; then
+              echo
+              echo "### Dependencies"
+              echo
+              if [ "$IS_PR" = true ]; then
+                echo "| | Severity | Package | Version | Advisory | Fixed in |"
+                echo "|---|---|---|---|---|---|"
+              else
+                echo "| Severity | Package | Version | Advisory | Fixed in |"
+                echo "|---|---|---|---|---|"
+              fi
+              jq -r --argjson max "$MAX" --arg pr "$IS_PR" "$cell"'
+                .[:$max][] |
+                (if $pr == "true" then "| \(if .new then "🆕 new" else "existing" end) " else "" end)
+                + "| \(.severity) | `\(.package | cell)` | \(.version | cell) "
+                + "| [\(.id)](https://osv.dev/vulnerability/\(.id))\(if .cve != "" and .cve != .id then " (\(.cve))" else "" end) "
+                + "| \(if .fixed == "" then "no fix yet" else (.fixed | cell) end) |"
+              ' <<<"$head_rows"
+              [ "$dep_total" -gt "$MAX" ] && echo && echo "Showing ${MAX} of ${dep_total}. The rest are in the run's summary and the Security tab."
+            fi
+            if [ -n "$IMAGE_REF" ]; then
+              echo
+              echo "### Image \`${IMAGE_REF}\`"
+              echo
+              if [ "$IMAGE_OUTCOME" != success ] && [ "$img_total" -eq 0 ]; then
+                echo "The image scan did not finish. See the run for why."
+              elif [ "$img_total" -eq 0 ]; then
+                echo "No known vulnerabilities."
+              else
+                echo "| Severity | Layer | Package | Version | Advisory | Fixed in |"
+                echo "|---|---|---|---|---|---|"
+                jq -r --argjson max "$MAX" "$cell"'
+                  .[:$max][] |
+                  "| \(.severity) | \(.layer) | `\(.package | cell)` | \(.version | cell) | \(.id | cell) | \(if .fixed == "" then "no fix yet" else (.fixed | cell) end) |"
+                ' <<<"$image_rows"
+                [ "$img_total" -gt "$MAX" ] && echo && echo "Showing ${MAX} of ${img_total}."
+              fi
+            fi
+            echo
+            echo "<sub>Scanned \`${SHA:0:7}\` (${EVENT}, ${REF_NAME}) · [run](${RUN_URL}) · [Security tab](${SECURITY_URL})</sub>"
+            # Finding keys, so the issue can tell when the findings change.
+            echo "<!-- keys:$(jq -r 'map(.key) | sort | join(",")' <<<"$all" | sha256sum | cut -c1-16) -->"
+          } > "$BODY_FILE"
+
+          # GitHub comments and issue bodies hold at most 65536 characters.
+          if [ "$(wc -c < "$BODY_FILE")" -gt 64000 ]; then
+            keys=$(tail -n 1 "$BODY_FILE")
+            head -c 62000 "$BODY_FILE" > "$BODY_FILE.cut"
+            printf '\n\n_Cut to fit on GitHub. The full list is in the run summary and the Security tab._\n%s\n' "$keys" >> "$BODY_FILE.cut"
+            mv "$BODY_FILE.cut" "$BODY_FILE"
+          fi
+          cat "$BODY_FILE" >> "$GITHUB_STEP_SUMMARY"
+
+          # What fail-on counts: the findings a pull request adds, otherwise all of them.
+          blocking=0
+          if [ -n "$FAIL_ON" ]; then
+            scope="$all"
+            [ "$IS_PR" = true ] && scope=$(jq -c '[.[] | select(.new == true)]' <<<"$all")
+            blocking=$(jq --arg f "$FAIL_ON" '($f | ascii_upcase | split(",") | map(gsub("\\s"; ""))) as $s | [.[] | select(.severity as $v | $s | index($v))] | length' <<<"$scope")
+          fi
+
+          {
+            echo "body-file=${BODY_FILE}"
+            echo "total=${total}"
+            echo "new=${new_total}"
+            echo "critical=${critical}"
+            echo "high=${high}"
+            echo "blocking=${blocking}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create or update PR comment
+        if: inputs.pr-comment && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MARKER: ${{ inputs.report-marker }}
+          BODY_FILE: ${{ steps.report.outputs.body-file }}
+        run: |
+          set -euo pipefail
+          existing=''
+          page=1
+          while :; do
+            batch=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments?per_page=100&page=${page}")
+            existing=$(jq -r --arg m "<!-- ${MARKER} -->" \
+              '[.[] | select(.user.type == "Bot" and (.body | startswith($m)))] | first | .id // empty' <<<"$batch")
+            [ -n "$existing" ] && break
+            [ "$(jq 'length' <<<"$batch")" -lt 100 ] && break
+            page=$((page + 1))
+          done
+          payload=$(jq -Rs '{body: .}' "$BODY_FILE")
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/${REPO}/issues/comments/${existing}" --input - <<<"$payload" > /dev/null
+            echo "Updated security comment ${existing} on #${PR_NUMBER}."
+          else
+            gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" --input - <<<"$payload" > /dev/null
+            echo "Posted security comment on #${PR_NUMBER}."
+          fi
+
+      # One open issue at a time: opened when a run finds something, edited on later runs, commented
+      # on when the findings change (so watchers get a notification), and closed when a run is clean.
+      - name: Update the findings issue
+        if: inputs.report-issue && github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MARKER: ${{ inputs.report-marker }}
+          TITLE: ${{ inputs.issue-title }}
+          BODY_FILE: ${{ steps.report.outputs.body-file }}
+          TOTAL: ${{ steps.report.outputs.total }}
+          CRITICAL: ${{ steps.report.outputs.critical }}
+          HIGH: ${{ steps.report.outputs.high }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          existing='{}'
+          page=1
+          while :; do
+            batch=$(gh api "repos/${REPO}/issues?state=open&per_page=100&page=${page}")
+            found=$(jq -c --arg m "<!-- ${MARKER} -->" \
+              '[.[] | select(.pull_request == null and .user.type == "Bot" and ((.body // "") | startswith($m)))] | first // empty' <<<"$batch")
+            if [ -n "$found" ]; then existing="$found"; break; fi
+            [ "$(jq 'length' <<<"$batch")" -lt 100 ] && break
+            page=$((page + 1))
+          done
+          number=$(jq -r '.number // empty' <<<"$existing")
+          old_keys=$(jq -r '.body // ""' <<<"$existing" | grep -o '<!-- keys:[0-9a-f]* -->' | tail -n 1 || true)
+          new_keys=$(grep -o '<!-- keys:[0-9a-f]* -->' "$BODY_FILE" | tail -n 1 || true)
+
+          if [ "$TOTAL" -eq 0 ]; then
+            if [ -n "$number" ]; then
+              gh api -X POST "repos/${REPO}/issues/${number}/comments" \
+                -f body="No known vulnerabilities as of [this run](${RUN_URL}). Closing." > /dev/null
+              gh api -X PATCH "repos/${REPO}/issues/${number}" -f state=closed -f state_reason=completed > /dev/null
+              echo "Closed #${number}: the scan is clean."
+            else
+              echo "Clean, and no open findings issue."
+            fi
+            exit 0
+          fi
+
+          payload=$(jq -Rs --arg t "$TITLE" '{title: $t, body: .}' "$BODY_FILE")
+          if [ -z "$number" ]; then
+            number=$(gh api -X POST "repos/${REPO}/issues" --input - <<<"$payload" --jq '.number')
+            echo "Opened #${number}."
+          else
+            gh api -X PATCH "repos/${REPO}/issues/${number}" --input - <<<"$payload" > /dev/null
+            if [ "$old_keys" != "$new_keys" ]; then
+              gh api -X POST "repos/${REPO}/issues/${number}/comments" \
+                -f body="The findings changed: now ${TOTAL} (${CRITICAL} critical, ${HIGH} high). The issue above shows the current list. [Run](${RUN_URL})" > /dev/null
+              echo "Updated #${number} and noted the change."
+            else
+              echo "Updated #${number}; the findings are the same."
+            fi
+          fi
+
+      - name: Fail on blocking findings
+        if: inputs.fail-on != '' && steps.report.outputs.blocking != '0'
+        env:
+          BLOCKING: ${{ steps.report.outputs.blocking }}
+          FAIL_ON: ${{ inputs.fail-on }}
+        run: |
+          echo "::error::${BLOCKING} finding(s) match fail-on (${FAIL_ON}). See the job summary."
+          exit 1

@@ -1,6 +1,6 @@
 # Infrastructure Workflows
 
-Reusable workflows for change detection, Docker builds, container image scans, deployments, version management, and notifications.
+Reusable workflows for change detection, Docker builds, container image and dependency scans, deployments, version management, and notifications.
 
 ## check-changes.yml
 
@@ -178,6 +178,99 @@ job's Docker daemon (for example one built by Jib's `jibDockerBuild` in a PR). U
         with:
           image-ref: my-app:local
 ```
+
+---
+
+## security-scan.yml
+
+Find known vulnerabilities in a repository's dependencies with
+[OSV-Scanner](https://google.github.io/osv-scanner/), and optionally in a published image with
+Trivy, and report them where they get noticed:
+
+- **Pull requests:** one comment, edited on each run, that marks the findings the pull request
+  adds (🆕) apart from those already on the base branch.
+- **Schedule, release tags, manual runs:** one open issue titled "Security scan". Later runs
+  edit it and add a short comment when the findings change, so watchers get a notification
+  without a pile of issues. A clean run closes it.
+- **Always:** the job summary, and with `upload-sarif` the repository's Security tab.
+
+OSV-Scanner reads lockfiles and manifests (`package-lock.json`, `bun.lock`,
+`gradle/verification-metadata.xml`, `gradle.lockfile`, `pom.xml` and others). For a Gradle build
+the workflow also sends the resolved dependency graph to GitHub, so Dependabot alerts cover
+transitive dependencies. It reports only, unless `fail-on` is set; on a pull request `fail-on`
+counts only the findings the pull request adds.
+
+```yaml
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+jobs:
+  security:
+    permissions:
+      actions: read
+      contents: write          # dependency graph submission
+      security-events: write   # upload-sarif
+      pull-requests: write     # PR comment
+      issues: write            # the "Security scan" issue
+    uses: khorum-tech/public-cicd/.github/workflows/security-scan.yml@main
+    with:
+      image-ref: 'docker.io/username/my-app:latest'   # optional
+```
+
+GitHub pauses scheduled workflows in a public repository after 60 days without activity, so a
+quiet repository's weekly scan needs re-enabling from the Actions tab now and then.
+
+### Inputs
+
+| Input | Default | Description |
+|-------|---------|-------------|
+| `scan-path` | `'.'` | Directory to scan, recursively |
+| `gradle-dependency-graph` | `true` | Submit the Gradle dependency graph when the repository has a Gradle wrapper |
+| `gradle-build-root` | `'.'` | Directory of the Gradle build |
+| `java-version` | `'21'` | JDK used to resolve the dependency graph |
+| `java-distribution` | `'temurin'` | JDK distribution |
+| `image-ref` | `''` | Published image to scan with Trivy too; empty skips it |
+| `registry` | `'docker.io'` | Registry to log in to when the secrets are passed |
+| `image-ignore-unfixed` | `false` | Leave image findings with no fixed version out |
+| `fail-on` | `''` | Severities that fail the job (e.g. `CRITICAL,HIGH`); empty reports only |
+| `upload-sarif` | `true` | Send the findings to GitHub code scanning (Security tab) |
+| `pr-comment` | `true` | Keep the report comment on pull requests |
+| `report-issue` | `true` | Outside pull requests, keep one open findings issue and close it when clean |
+| `issue-title` | `'Security scan'` | Title of the findings issue |
+| `report-marker` | `'khorum-security-scan'` | Hidden marker that identifies the comment and issue |
+| `max-findings` | `100` | Most findings to list per table |
+| `trivy-version` | `'v0.77.0'` | Trivy version for the image scan |
+| `runs-on` | `'ubuntu-latest'` | Runner |
+
+The OSV-Scanner release is pinned in the workflow with its SHA-256 checksum, so it changes only
+when this file does.
+
+### Secrets
+
+| Secret | Required | Description |
+|--------|----------|-------------|
+| `REGISTRY_USERNAME` | No | Registry username, for a private image |
+| `REGISTRY_TOKEN` | No | Registry token/password, for a private image |
+
+### Outputs
+
+| Output | Description |
+|--------|-------------|
+| `total` | Findings in the report (dependencies and image) |
+| `new` | Dependency findings a pull request adds |
+| `critical` | CRITICAL findings |
+| `high` | HIGH findings |
+
+### Dependabot alongside it
+
+The scan reports; Dependabot opens the fixes. `examples/security-scan.yml` ends with a
+`.github/dependabot.yml` that puts every ecosystem's updates into one weekly pull request.
 
 ---
 

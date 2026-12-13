@@ -1,0 +1,54 @@
+# Example: Security scan
+# Scans the dependencies (and, if you set image-ref, the published image) on every pull request
+# to main, on release tags, every Monday and on demand. Pull requests get one comment that marks
+# what they add; the other runs keep one "Security scan" issue open until a run is clean.
+# Report-only until `fail-on` is set.
+
+name: Security Scan
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    tags: ['v*']
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  security:
+    permissions:
+      actions: read
+      contents: write          # dependency graph submission (Gradle)
+      security-events: write   # findings to the Security tab
+      pull-requests: write     # the PR comment
+      issues: write            # the "Security scan" issue
+    uses: khorum-tech/public-cicd/.github/workflows/security-scan.yml@main
+    # with:
+    #   image-ref: 'docker.io/myuser/myapp:latest'
+    #   fail-on: 'CRITICAL,HIGH'
+
+# Pair it with Dependabot so the fixes arrive as one pull request a week. Save this as
+# .github/dependabot.yml and keep only the ecosystems the repository uses (gradle reads
+# gradle/libs.versions.toml):
+#
+# version: 2
+# multi-ecosystem-groups:
+#   dependencies:
+#     schedule:
+#       interval: weekly
+# updates:
+#   - package-ecosystem: gradle
+#     directory: /
+#     patterns: ['*']
+#     multi-ecosystem-group: dependencies
+#   - package-ecosystem: npm
+#     directory: /
+#     patterns: ['*']
+#     multi-ecosystem-group: dependencies
+#   - package-ecosystem: github-actions
+#     directory: /
+#     patterns: ['*']
+#     multi-ecosystem-group: dependencies
