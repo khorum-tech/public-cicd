@@ -186,7 +186,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$WORK/bin"
-          curl -sSfL --retry 3 -o "$WORK/bin/osv-scanner" \
+          curl -sSfL --proto =https --tlsv1.2 --retry 3 -o "$WORK/bin/osv-scanner" \
             "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
           echo "${OSV_SCANNER_SHA256}  $WORK/bin/osv-scanner" | sha256sum -c -
           chmod +x "$WORK/bin/osv-scanner"
@@ -214,26 +214,28 @@ jobs:
           fi
 
       # The base branch's findings, to tell which ones the pull request adds.
+      - name: Check out the base branch
+        if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .security-scan-base
+          persist-credentials: false
+
       - name: Scan the base branch
         if: github.event_name == 'pull_request' || github.event_name == 'pull_request_target'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           SCAN_PATH: ${{ inputs.scan-path }}
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          git -c "http.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-            fetch --no-tags --depth=1 origin "$BASE_SHA"
-          git worktree add --detach "$WORK/base" FETCH_HEAD
           code=0
-          (cd "$WORK/base" && osv-scanner scan source --format=json --output="$WORK/base.json" -r "$SCAN_PATH") || code=$?
+          (cd .security-scan-base && osv-scanner scan source --format=json --output="$WORK/base.json" -r "$SCAN_PATH") || code=$?
           case "$code" in
             0|1) ;;
             128) echo '{"results":[]}' > "$WORK/base.json" ;;
             *) echo "::warning::Could not scan the base branch (exit ${code}); every finding shows as existing."; echo 'null' > "$WORK/base.json" ;;
           esac
-          git worktree remove --force "$WORK/base"
+          rm -rf .security-scan-base
 
       - name: Upload dependency SARIF to code scanning
         if: inputs.upload-sarif
