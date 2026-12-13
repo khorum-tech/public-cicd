@@ -59,6 +59,7 @@ jobs:
 | [`check-changes.yml`](.github/workflows/check-changes.yml) | Detect file changes with patterns |
 | [`docker-build-push.yml`](.github/workflows/docker-build-push.yml) | Build and push Docker images |
 | [`container-scan.yml`](.github/workflows/container-scan.yml) | Trivy scan of a container image, split into OS packages and libraries |
+| [`security-scan.yml`](.github/workflows/security-scan.yml) | OSV-Scanner on dependencies (plus an optional image), reported in a PR comment or one open issue |
 | [`deploy-digitalocean-ssh.yml`](.github/workflows/deploy-digitalocean-ssh.yml) | SSH deployment to DigitalOcean |
 | [`version-bump.yml`](.github/workflows/version-bump.yml) | Bump version and commit (to a set branch, optionally only if it matches a released version) |
 | [`notify-discord.yml`](.github/workflows/notify-discord.yml) | Discord notifications |
@@ -98,6 +99,7 @@ See the [`examples/`](examples/) directory for complete workflow examples:
 | [`publish-gradle-plugin-manual.yml`](examples/publish-gradle-plugin-manual.yml) | By-hand Gradle plugin publish trigger (dry-run, validate) |
 | [`frontend-only.yml`](examples/frontend-only.yml) | Frontend-only project |
 | [`container-scan.yml`](examples/container-scan.yml) | Weekly scan of a published container image |
+| [`security-scan.yml`](examples/security-scan.yml) | Dependency scan on PRs, release tags and a weekly schedule, with grouped Dependabot updates |
 
 ## Using Composite Actions
 
