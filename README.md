@@ -63,6 +63,7 @@ jobs:
 | [`deploy-digitalocean-ssh.yml`](.github/workflows/deploy-digitalocean-ssh.yml) | SSH deployment to DigitalOcean |
 | [`version-bump.yml`](.github/workflows/version-bump.yml) | Bump version and commit (to a set branch, optionally only if it matches a released version) |
 | [`notify-discord.yml`](.github/workflows/notify-discord.yml) | Discord notifications |
+| [`propagate-pins.yml`](.github/workflows/propagate-pins.yml) | Runs here, not in callers: moves the khorum repositories' public-cicd pins to the new commit, in each one's open PR or one new PR ([guide](docs/propagation.md)) |
 
 ### Composite Actions
 
@@ -78,6 +79,7 @@ jobs:
 
 - **[Gradle Workflows](docs/gradle-workflows.md)** - Build, test, and code quality workflows
 - **[Frontend Workflows](docs/frontend-workflows.md)** - Node.js, Bun, and Playwright testing
+- **[Propagating public-cicd](docs/propagation.md)** - How pin updates reach the khorum repositories
 - **[Infrastructure Workflows](docs/infrastructure-workflows.md)** - Docker, deployment, and utilities
 - **[Release Workflows](docs/release-workflows.md)** - Tag releases, Maven Central, Plugin Portal, CodeQL, coverage, Sonar issues
 

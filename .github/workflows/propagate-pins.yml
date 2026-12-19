@@ -1,0 +1,105 @@
+name: Propagate pins
+
+# Runs in public-cicd itself; it is not a reusable workflow. When public-cicd moves, it points the
+# public-cicd pins of the repositories in .github/propagation.yml at the new commit, as a commit on
+# each repository's one open pull request or as one new pull request. It never merges.
+#
+# - Push to main: repositories that track main.
+# - Push of a v* tag: repositories that track releases.
+# - Every evening: both, to catch up on anything a quiet-hours run deferred or a failed run missed.
+# - By hand: dry run by default, optionally for some repositories only.
+#
+# Whether the push and evening runs push anything is the `mode` in .github/propagation.yml.
+#
+# Credentials: the khorum version GitHub App (APP_ID organization variable, VERSION_BOT_PRIVATE_KEY
+# secret). It must be installed on every listed repository with Contents, Pull requests and
+# Workflows read and write; Workflows is what lets it change files under .github/workflows.
+# Commits pushed with the app's token start the target repository's pull request checks as usual.
+# A dry run without the app reads the repositories with this workflow's own token.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  schedule:
+    - cron: '15 23 * * *' # 5:15 PM CST / 6:15 PM CDT
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'dry-run only reports; live pushes'
+        type: choice
+        options: [dry-run, live]
+        default: dry-run
+      repos:
+        description: 'Only these repositories (owner/name, separated by spaces). Empty means all.'
+        type: string
+        default: ''
+      ignore-quiet-hours:
+        description: 'Push even inside the quiet hours'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: propagate-pins
+  cancel-in-progress: false
+
+jobs:
+  propagate:
+    name: Propagate pins
+    if: github.repository == 'khorum-tech/public-cicd'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out public-cicd
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Read the repository list
+        id: config
+        run: |
+          set -euo pipefail
+          yq -o=json .github/propagation.yml > "$RUNNER_TEMP/propagation.json"
+          names=$(jq -r '.repos // {} | keys | map(split("/")[1]) | join(",")' "$RUNNER_TEMP/propagation.json")
+          echo "repositories=${names}" >> "$GITHUB_OUTPUT"
+          case "${GITHUB_EVENT_NAME}:${GITHUB_REF}" in
+            push:refs/tags/*) echo "tracks=release" >> "$GITHUB_OUTPUT" ;;
+            push:*) echo "tracks=main" >> "$GITHUB_OUTPUT" ;;
+            *) echo "tracks=main,release" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Make a token for the repositories
+        id: token
+        if: vars.APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
+          owner: khorum-tech
+          repositories: ${{ steps.config.outputs.repositories }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - name: Move the pins
+        env:
+          APP_TOKEN: ${{ steps.token.outputs.token }}
+          FALLBACK_TOKEN: ${{ github.token }}
+          TRACKS: ${{ steps.config.outputs.tracks }}
+          EVENT: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_REPOS: ${{ inputs.repos }}
+          INPUT_IGNORE_QUIET: ${{ inputs.ignore-quiet-hours }}
+        run: |
+          set -euo pipefail
+          args=(--config "$RUNNER_TEMP/propagation.json" --source . --main-ref origin/main
+                --tracks "$TRACKS" --summary "$GITHUB_STEP_SUMMARY")
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            args+=(--mode "$INPUT_MODE" --repos "$INPUT_REPOS")
+            if [ "$INPUT_IGNORE_QUIET" = "true" ]; then args+=(--ignore-quiet-hours); fi
+          fi
+          python3 -I scripts/propagate_pins.py "${args[@]}"
