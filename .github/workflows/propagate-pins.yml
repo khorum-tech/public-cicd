@@ -38,6 +38,10 @@ on:
         description: 'Push even inside the quiet hours'
         type: boolean
         default: false
+      include-unchanged:
+        description: 'Move pins even where none of the files a repository uses changed'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -94,12 +98,14 @@ jobs:
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_REPOS: ${{ inputs.repos }}
           INPUT_IGNORE_QUIET: ${{ inputs.ignore-quiet-hours }}
+          INPUT_INCLUDE_UNCHANGED: ${{ inputs.include-unchanged }}
         run: |
           set -euo pipefail
           args=(--source . --main-ref origin/main --tracks "$TRACKS")
           if [ "$EVENT" = "workflow_dispatch" ]; then
             args+=(--mode "$INPUT_MODE" --repos "$INPUT_REPOS")
             if [ "$INPUT_IGNORE_QUIET" = "true" ]; then args+=(--ignore-quiet-hours); fi
+            if [ "$INPUT_INCLUDE_UNCHANGED" = "true" ]; then args+=(--include-unchanged); fi
           fi
           python3 -I scripts/propagate_pins.py "${args[@]}" < "$RUNNER_TEMP/propagation.json" \
             | tee -a "$GITHUB_STEP_SUMMARY"

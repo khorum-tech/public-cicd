@@ -6,7 +6,7 @@
 # open pull request.
 
 # dry-run: every run only reports what it would push (job summary). live: it pushes.
-mode: dry-run
+mode: live
 
 # Commit author (and committer) for the pin commits.
 author:

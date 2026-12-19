@@ -426,22 +426,26 @@ def process(run: Run, repo_cfg: RepoConfig) -> Result:
     diff = git("diff", cwd=root)
     message = (
         f"Pin public-cicd to {target[:7]}\n\n"
-        f"Moves {moved} public-cicd calls from {', '.join(o[:7] for o in olds)} to {target} ({label})."
+        f"Moves {moved} public-cicd {'call' if moved == 1 else 'calls'} from {', '.join(o[:7] for o in olds)} to {target} ({label})."
     )
     return deliver(run, repo, root, pull, branch, target, label, olds, sorted(files), message, moved, diff, note_text)
+
+
+def calls(n: int) -> str:
+    return f"{n} call" if n == 1 else f"{n} calls"
 
 
 def deliver(run, repo, root, pull, branch, target, label, olds, files, message, moved, diff, note_text) -> Result:
     new_branch = f"chore/public-cicd-{target[:7]}"
     if not run.live:
         if pull:
-            return Result(repo, "would-push", f"{moved} calls, commit on #{pull['number']} ({branch}){note_text}", diff)
-        return Result(repo, "would-open", f"{moved} calls, new pull request from {new_branch}{note_text}", diff)
+            return Result(repo, "would-push", f"{calls(moved)}, commit on #{pull['number']} ({branch}){note_text}", diff)
+        return Result(repo, "would-open", f"{calls(moved)}, new pull request from {new_branch}{note_text}", diff)
 
     commit(run, root, message)
     if pull:
         git("push", "--quiet", "origin", f"HEAD:refs/heads/{branch}", cwd=root, env=run.gh.git_env)
-        return Result(repo, "pushed", f"{moved} calls, commit on #{pull['number']} ({branch}){note_text}", diff)
+        return Result(repo, "pushed", f"{calls(moved)}, commit on #{pull['number']} ({branch}){note_text}", diff)
 
     if run.gh.branch_exists(repo, new_branch):
         return Result(repo, "skipped", f"branch {new_branch} already exists with no open pull request; delete it or open it{note_text}", diff)
@@ -456,7 +460,7 @@ def deliver(run, repo, root, pull, branch, target, label, olds, files, message, 
             "body": pr_body(repo, olds, target, label, files),
         },
     )
-    return Result(repo, "opened", f"{moved} calls, #{created['number']} {created['html_url']}{note_text}", diff)
+    return Result(repo, "opened", f"{calls(moved)}, #{created['number']} {created['html_url']}{note_text}", diff)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -501,6 +505,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--mode", choices=["dry-run", "live"], default=None, help="overrides the config")
     parser.add_argument("--repos", default="", help="only these repositories, space separated")
     parser.add_argument("--ignore-quiet-hours", action="store_true")
+    parser.add_argument(
+        "--include-unchanged", action="store_true",
+        help="move pins even where none of the files a repository uses changed (skip-unchanged off)",
+    )
     return parser.parse_args(argv)
 
 
@@ -539,6 +547,9 @@ def main(argv: list[str] | None = None) -> int:
     targets = {t: target_for(args.source, t, args.main_ref) for t in tracks}
     only = set(args.repos.split())
     repos = [r for r in config.repos if not only or r.name in only]
+    if args.include_unchanged:
+        for repo_cfg in repos:
+            repo_cfg.skip_unchanged = False
     with tempfile.TemporaryDirectory() as tmp:
         results = run_all(Run(args.source, GitHub(token), config, targets, tracks, live, Path(tmp)), repos)
 
