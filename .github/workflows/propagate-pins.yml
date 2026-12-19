@@ -75,6 +75,52 @@ jobs:
             *) echo "tracks=main,release" >> "$GITHUB_OUTPUT" ;;
           esac
 
+      - name: Diag contents
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
+          owner: khorum-tech
+          repositories: ${{ steps.config.outputs.repositories }}
+          permission-contents: write
+
+      - name: Diag pull-requests
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
+          owner: khorum-tech
+          repositories: ${{ steps.config.outputs.repositories }}
+          permission-pull-requests: write
+
+      - name: Diag workflows
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
+          owner: khorum-tech
+          repositories: ${{ steps.config.outputs.repositories }}
+          permission-workflows: write
+
+      - name: Diag installation
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        id: plain
+        with:
+          app-id: ${{ vars.APP_ID }}
+          private-key: ${{ secrets.VERSION_BOT_PRIVATE_KEY }}
+          owner: khorum-tech
+          repositories: ${{ steps.config.outputs.repositories }}
+
+      - name: Diag granted permissions
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.plain.outputs.token }}
+        run: gh api installation/repositories --jq '.total_count, [.repositories[].name]' ; gh api -X GET installation/repositories -i 2>/dev/null | grep -i x-accepted-github-permissions || true
+
       - name: Make a token for the repositories
         id: token
         if: vars.APP_ID != ''
