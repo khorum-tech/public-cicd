@@ -96,10 +96,10 @@ jobs:
           INPUT_IGNORE_QUIET: ${{ inputs.ignore-quiet-hours }}
         run: |
           set -euo pipefail
-          args=(--config "$RUNNER_TEMP/propagation.json" --source . --main-ref origin/main
-                --tracks "$TRACKS" --summary "$GITHUB_STEP_SUMMARY")
+          args=(--source . --main-ref origin/main --tracks "$TRACKS")
           if [ "$EVENT" = "workflow_dispatch" ]; then
             args+=(--mode "$INPUT_MODE" --repos "$INPUT_REPOS")
             if [ "$INPUT_IGNORE_QUIET" = "true" ]; then args+=(--ignore-quiet-hours); fi
           fi
-          python3 -I scripts/propagate_pins.py "${args[@]}"
+          python3 -I scripts/propagate_pins.py "${args[@]}" < "$RUNNER_TEMP/propagation.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

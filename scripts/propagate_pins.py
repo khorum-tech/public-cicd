@@ -11,13 +11,15 @@ follows and moves them to the new commit:
 
 Nothing is merged. In dry-run mode nothing is pushed either; the run only reports what it would do.
 
-Only the standard library is used. The config is JSON (the workflow converts the YAML with yq).
+Only the standard library is used. The config arrives as JSON on standard input (the workflow
+converts .github/propagation.yml with yq). The report goes to standard output; the workflow copies it
+into the job summary.
 GitHub calls go through the `gh` CLI with GH_TOKEN, git pushes through an HTTP header built from the
 same token, so the token never appears in a URL or on the command line.
 
 Usage:
-  propagate_pins.py --config FILE.json --source PATH [--tracks main,release] [--mode dry-run|live]
-                    [--repos "owner/a owner/b"] [--ignore-quiet-hours] [--summary FILE]
+  yq -o=json .github/propagation.yml | propagate_pins.py --source PATH [--tracks main,release]
+      [--mode dry-run|live] [--repos "owner/a owner/b"] [--ignore-quiet-hours]
 """
 
 from __future__ import annotations
@@ -70,6 +72,18 @@ class Config:
     repos: list[RepoConfig] = field(default_factory=list)
 
 
+def parse_repo(name: str, settings: dict | None, defaults: dict) -> RepoConfig:
+    merged = {**defaults, **(settings or {})}
+    if name.count("/") != 1:
+        raise ValueError(f"{name}: repositories are written owner/name")
+    if merged["track"] not in TRACKS:
+        raise ValueError(f"{name}: track must be main or release, not {merged['track']!r}")
+    workflows = merged["workflows"]
+    if workflows != "all" and not (isinstance(workflows, list) and workflows):
+        raise ValueError(f"{name}: workflows must be 'all' or a non-empty list")
+    return RepoConfig(name, merged["track"], workflows, bool(merged["skip-unchanged"]))
+
+
 def parse_config(raw: dict) -> Config:
     """Turn the propagation.yml data into a Config, applying `defaults` to every repository."""
     mode = raw.get("mode", "dry-run")
@@ -79,17 +93,7 @@ def parse_config(raw: dict) -> Config:
     if not author.get("name") or not author.get("email"):
         raise ValueError("author.name and author.email are required")
     defaults = {**DEFAULTS, **(raw.get("defaults") or {})}
-    repos = []
-    for name, settings in (raw.get("repos") or {}).items():
-        merged = {**defaults, **(settings or {})}
-        if merged["track"] not in TRACKS:
-            raise ValueError(f"{name}: track must be main or release, not {merged['track']!r}")
-        workflows = merged["workflows"]
-        if workflows != "all" and not (isinstance(workflows, list) and workflows):
-            raise ValueError(f"{name}: workflows must be 'all' or a non-empty list")
-        if name.count("/") != 1:
-            raise ValueError(f"{name}: repositories are written owner/name")
-        repos.append(RepoConfig(name, merged["track"], workflows, bool(merged["skip-unchanged"])))
+    repos = [parse_repo(name, settings, defaults) for name, settings in (raw.get("repos") or {}).items()]
     return Config(mode, author["name"], author["email"], raw.get("quiet-hours"), repos)
 
 
@@ -481,17 +485,6 @@ def report(results: list[Result], header: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def load_raw(path: Path) -> dict:
-    if path.suffix == ".json":
-        return json.loads(path.read_text(encoding="utf-8"))
-    # mikefarah yq (on GitHub's runners) takes -o=json; the Python yq wrapper prints JSON by default.
-    for cmd in (["yq", "-o=json", str(path)], ["yq", ".", str(path)]):
-        out = subprocess.run(cmd, check=False, capture_output=True, text=True)
-        if out.returncode == 0:
-            return json.loads(out.stdout)
-    raise RuntimeError(f"yq could not read {path}: {out.stderr.strip()}")
-
-
 def choose_mode(config: Config, requested: str | None, ignore_quiet: bool, now: dt.datetime) -> tuple[bool, str]:
     """(live, note). A live run inside quiet hours turns into a dry run unless told otherwise."""
     mode = requested or config.mode
@@ -500,54 +493,60 @@ def choose_mode(config: Config, requested: str | None, ignore_quiet: bool, now: 
     return mode == "live", ""
 
 
-def main(argv: list[str] | None = None) -> int:
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--source", required=True, type=Path, help="public-cicd checkout with full history")
     parser.add_argument("--main-ref", default="HEAD")
     parser.add_argument("--tracks", default="main,release")
     parser.add_argument("--mode", choices=["dry-run", "live"], default=None, help="overrides the config")
     parser.add_argument("--repos", default="", help="only these repositories, space separated")
     parser.add_argument("--ignore-quiet-hours", action="store_true")
-    parser.add_argument("--summary", type=Path, default=None)
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
 
-    config = parse_config(load_raw(args.config))
-    live, note = choose_mode(config, args.mode, args.ignore_quiet_hours, dt.datetime.now(dt.timezone.utc))
 
+def pick_token(live: bool, note: str) -> tuple[str, str]:
+    """(token, note). Live runs need the app's token; a dry run can read with the workflow's own."""
     token = os.environ.get("APP_TOKEN") or ""
-    if not token:
-        if live:
-            print("::error title=No app token::Live mode needs the khorum version app's token (APP_ID variable, "
-                  "VERSION_BOT_PRIVATE_KEY secret, app installed on every listed repository).")
-            return 1
-        token = os.environ.get("FALLBACK_TOKEN") or ""
-        if token:
-            note = (note + " " if note else "") + "No app token, so the dry run read the repositories with the workflow's own token."
+    if token or live:
+        return token, note
+    token = os.environ.get("FALLBACK_TOKEN") or ""
+    if token:
+        note = (note + " " if note else "") + "No app token, so the dry run read the repositories with the workflow's own token."
+    return token, note
+
+
+def run_all(run: Run, repos: list[RepoConfig]) -> list[Result]:
+    results = []
+    for repo_cfg in repos:
+        try:
+            results.append(process(run, repo_cfg))
+        except Exception as err:  # one repository failing must not stop the others
+            results.append(Result(repo_cfg.name, "error", str(err)))
+    return results
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    config = parse_config(json.load(sys.stdin))
+    live, note = choose_mode(config, args.mode, args.ignore_quiet_hours, dt.datetime.now(dt.timezone.utc))
+    token, note = pick_token(live, note)
+    if live and not token:
+        print("::error title=No app token::Live mode needs the khorum version app's token (APP_ID variable, "
+              "VERSION_BOT_PRIVATE_KEY secret, app installed on every listed repository).")
+        return 1
 
     tracks = [t.strip() for t in args.tracks.split(",") if t.strip()]
     targets = {t: target_for(args.source, t, args.main_ref) for t in tracks}
     only = set(args.repos.split())
     repos = [r for r in config.repos if not only or r.name in only]
-
-    results = []
     with tempfile.TemporaryDirectory() as tmp:
-        run = Run(args.source, GitHub(token), config, targets, tracks, live, Path(tmp))
-        for repo_cfg in repos:
-            try:
-                results.append(process(run, repo_cfg))
-            except Exception as err:  # one repository failing must not stop the others
-                results.append(Result(repo_cfg.name, "error", str(err)))
+        results = run_all(Run(args.source, GitHub(token), config, targets, tracks, live, Path(tmp)), repos)
 
     shown = ", ".join(f"{t} → {v[0][:7]} ({v[1]})" if v else f"{t} → nothing yet" for t, v in targets.items())
     header = f"### public-cicd pins ({'live' if live else 'dry run'})\n\nTargets: {shown}."
     if note:
         header += f"\n\n{note}"
-    text = report(results, header)
-    print(text)
-    if args.summary:
-        with args.summary.open("a", encoding="utf-8") as fh:
-            fh.write(text)
+    print(report(results, header))
     return 1 if any(r.outcome == "error" for r in results) else 0
 
 

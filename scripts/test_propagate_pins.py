@@ -1,6 +1,7 @@
 """Tests for propagate_pins.py. Run with: python3 -m unittest discover -s scripts"""
 
 import datetime as dt
+import json
 import os
 import subprocess
 import tempfile
@@ -48,10 +49,17 @@ class ConfigTest(unittest.TestCase):
 
     def test_the_shipped_config_parses(self):
         root = Path(__file__).resolve().parent.parent
-        try:
-            raw = pp.load_raw(root / ".github" / "propagation.yml")
-        except FileNotFoundError:
-            self.skipTest("yq is not installed")
+        raw = None
+        # mikefarah yq takes -o=json; the Python yq wrapper prints JSON by default.
+        for cmd in (["yq", "-o=json", ".github/propagation.yml"], ["yq", ".", ".github/propagation.yml"]):
+            try:
+                out = subprocess.run(cmd, cwd=root, capture_output=True, text=True, check=False)
+            except FileNotFoundError:
+                self.skipTest("yq is not installed")
+            if out.returncode == 0:
+                raw = json.loads(out.stdout)
+                break
+        self.assertIsNotNone(raw, "yq could not read .github/propagation.yml")
         cfg = pp.parse_config(raw)
         self.assertEqual(cfg.mode, "dry-run")
         self.assertTrue(cfg.repos)
