@@ -17,6 +17,32 @@ A release created with `GITHUB_TOKEN` does not fire `release` events in other wo
 Create Release starts the release workflow itself through `workflow_dispatch`, which
 `GITHUB_TOKEN` is allowed to do. No extra token or GitHub App is needed.
 
+### Tag after publish
+
+In the flow above the tag and GitHub release exist before anything is published, so a release
+that is cancelled or fails leaves a tag for a version that never reached Maven Central, and the
+version file has to move past it. With `tag-after-publish: true` on Create Release the order is
+reversed:
+
+1. Create Release reads the version, checks that the tag is new and starts the release workflow
+   on `main` with `version` and `sha` inputs. It creates nothing.
+2. The release workflow checks that commit (`release-verify-tag.yml` with `sha`), runs the checks
+   on it (`ref` on the build, detekt and unit test workflows) and publishes it.
+3. `gradle-maven-central-publish.yml` with `wait-for-central` waits until Maven Central serves
+   every published POM, and fails if one never shows up.
+4. Only then does `github-release.yml` with `target` create the tag and GitHub release at that
+   commit, and `version-bump.yml` bump the version on `main`.
+
+Anything that stops before step 4 (a cancel, a failed check, a refused deployment, Central never
+syncing) leaves no tag, so the same version can be released again. A deployment that Central took
+but that took longer than `wait-for-central` to show up is the one case to finish by hand: check it
+on central.sonatype.com, then create the tag and release (or rerun only the `github-release` and
+`bump-version` jobs). The release workflow no longer listens for `release: published`, because a
+release made in the GitHub UI would create the tag first.
+
+See [`examples/release-maven-central-tag-after-publish.yml`](../examples/release-maven-central-tag-after-publish.yml)
+and the commented `tag-after-publish` line in [`examples/create-release.yml`](../examples/create-release.yml).
+
 Publishing works before any accounts exist: the `dry-run` modes need no secrets, and a `release`
 without the publishing secrets skips that step with a warning so the rest still runs.
 
@@ -68,11 +94,13 @@ on:
 | `tag-pattern` | `'v*'` | Glob used to find the previous release |
 | `extra-notes` | `''` | Text added after the commit list |
 | `publish-workflow` | `''` | Workflow file to start on the new tag, e.g. `release.yml` |
+| `tag-after-publish` | `false` | Create no tag or release; start `publish-workflow` on the release branch with `version` and `sha` inputs (see [Tag after publish](#tag-after-publish)) |
 
 | Output | Description |
 |--------|-------------|
 | `version` | Released version, e.g. `1.2.3` |
-| `tag` | Created tag, e.g. `v1.2.3` |
+| `tag` | Created tag, e.g. `v1.2.3` (with `tag-after-publish`, the tag the release workflow will create) |
+| `sha` | Commit being released |
 
 ---
 
@@ -94,11 +122,13 @@ jobs:
 | `version-file` | `'VERSION'` | File holding `X.Y.Z` or `X.Y.Z-SNAPSHOT` |
 | `release-branch` | `'main'` | Branch the tagged commit must be on (empty skips) |
 | `tag` | `''` | Tag to check (defaults to the triggering tag) |
+| `sha` | `''` | Commit to check before it is tagged (tag after publish); needs `tag`, which must not exist yet |
 
 | Output | Description |
 |--------|-------------|
 | `version` | Version without the `v`, e.g. `1.2.3` |
 | `tag` | The tag, e.g. `v1.2.3` |
+| `sha` | The checked commit |
 
 ---
 
@@ -133,6 +163,7 @@ jobs:
 | `require-secrets` | `false` | Fail a `release` without the Central token instead of skipping |
 | `environment` | `''` | GitHub environment for the publish job; its protection rules must pass first |
 | `ref` | `''` | Ref to check out |
+| `wait-for-central` | `0` | After a `release`, minutes to wait for every published POM on repo1.maven.org; the job fails if one never shows up (0 does not wait) |
 | `java-version` | `'21'` | Java version |
 | `website-update` | `true` | After a `release`, show the new version on khorum.org (see below) |
 | `website-package` | `''` | Names to update there; empty uses the `group:artifact` of each POM the release built |
@@ -250,6 +281,7 @@ jobs:
 | Input | Default | Description |
 |-------|---------|-------------|
 | `tag` | `''` | Tag to release (defaults to the triggering tag) |
+| `target` | `''` | Commit to create the tag at when it doesn't exist yet (tag after publish); needs `tag` |
 | `tag-pattern` | `'v*'` | Glob used to find the previous release |
 | `extra-notes` | `''` | Text added after the commit list |
 

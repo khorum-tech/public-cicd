@@ -10,6 +10,11 @@ name: Create Release
 # GITHUB_TOKEN may start workflow_dispatch runs. The publish workflow should listen for both
 # `release: published` (for releases made in the GitHub UI) and `workflow_dispatch`.
 #
+# With `tag-after-publish: true` no tag or GitHub release is made here. The publish workflow is
+# started on the release branch instead, with the `version` and `sha` to release as inputs, and
+# it creates the tag and GitHub release itself once the publish has succeeded (github-release.yml
+# with `target`). A cancelled or failed publish then leaves no tag behind.
+#
 # The calling job must grant `contents: write`, plus `actions: write` when `publish-workflow`
 # is set.
 
@@ -41,6 +46,11 @@ on:
         required: false
         type: string
         default: ''
+      tag-after-publish:
+        description: 'Create no tag or GitHub release here; start publish-workflow on the release branch with version and sha inputs, and let it tag after publishing'
+        required: false
+        type: boolean
+        default: false
       runs-on:
         description: 'Runner to use'
         required: false
@@ -51,8 +61,11 @@ on:
         description: 'Released version (e.g. 1.2.3)'
         value: ${{ jobs.create.outputs.version }}
       tag:
-        description: 'Created tag (e.g. v1.2.3)'
+        description: 'Created tag (e.g. v1.2.3), or the tag the publish workflow will create with tag-after-publish'
         value: ${{ jobs.create.outputs.tag }}
+      sha:
+        description: 'Commit being released'
+        value: ${{ jobs.create.outputs.sha }}
 
 jobs:
   create:
@@ -61,6 +74,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      sha: ${{ steps.version.outputs.sha }}
     steps:
       - name: Checkout release branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,7 +107,14 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      - name: Check publish workflow
+        if: inputs.tag-after-publish && inputs.publish-workflow == ''
+        run: |
+          echo "::error::tag-after-publish needs publish-workflow, which creates the tag after publishing."
+          exit 1
+
       - name: Create tag and GitHub release
+        if: ${{ !inputs.tag-after-publish }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
           SHA: ${{ steps.version.outputs.sha }}
@@ -119,7 +140,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Start publish workflow
-        if: inputs.publish-workflow != ''
+        if: inputs.publish-workflow != '' && !inputs.tag-after-publish
         env:
           TAG: ${{ steps.version.outputs.tag }}
           WORKFLOW: ${{ inputs.publish-workflow }}
@@ -128,3 +149,22 @@ jobs:
           set -euo pipefail
           gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/dispatches" -f ref="$TAG"
           echo "- Started $WORKFLOW on $TAG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Start publish workflow (tag after publish)
+        if: inputs.publish-workflow != '' && inputs.tag-after-publish
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.version.outputs.sha }}
+          BRANCH: ${{ inputs.release-branch }}
+          WORKFLOW: ${{ inputs.publish-workflow }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/dispatches" \
+            -f ref="$BRANCH" -f "inputs[version]=$VERSION" -f "inputs[sha]=$SHA"
+          {
+            echo "### Releasing $VERSION"
+            echo "- Started $WORKFLOW on $BRANCH at \`${SHA:0:7}\`"
+            echo "- $TAG and its GitHub release are created only after the publish succeeds"
+          } >> "$GITHUB_STEP_SUMMARY"
