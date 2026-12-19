@@ -1,0 +1,41 @@
+# Which khorum repositories follow public-cicd, and how. Read by .github/workflows/propagate-pins.yml.
+#
+# When public-cicd moves, that workflow points each repository's `uses: khorum-tech/public-cicd/...@<sha>`
+# lines at the new commit: as a commit on the repository's one open pull request, or as one new pull
+# request when it has none. It never merges, and it pushes nothing for a repository with more than one
+# open pull request.
+
+# dry-run: every run only reports what it would push (job summary). live: it pushes.
+mode: dry-run
+
+# Commit author (and committer) for the pin commits.
+author:
+  name: khorum_keeper
+  email: 139578299+violabs-josh@users.noreply.github.com
+
+# A live run inside these hours only reports. The evening run (see the workflow's schedule) pushes then.
+quiet-hours:
+  timezone: America/Chicago
+  days: [mon, tue, wed, thu, fri]
+  from: "08:00"
+  to: "17:00"
+
+# Applied to every repository below unless it sets its own.
+defaults:
+  # main: follow every merge to public-cicd main. release: follow only v* tags of public-cicd.
+  track: main
+  # all: move every public-cicd call. Or a list of the calls to move, by file name, path or glob:
+  #   workflows: [security-scan.yml, "gradle-*.yml", .github/actions/setup-java-gradle]
+  # Calls left out keep their old pin.
+  workflows: all
+  # true: leave a repository alone when none of the public-cicd files it uses changed.
+  skip-unchanged: true
+
+repos:
+  khorum-tech/daidal: {}
+  khorum-tech/spektr: {}
+  khorum-tech/spektr-dsl: {}
+  khorum-tech/spektr-test: {}
+  khorum-tech/spektr-gradle-plugin: {}
+  khorum-tech/konstellation-dsl: {}
+  khorum-tech/konstellation-meta-dsl: {}
