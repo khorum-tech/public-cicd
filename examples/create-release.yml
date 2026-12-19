@@ -21,3 +21,9 @@ jobs:
       # Tag only after Maven Central has the release: no tag or GitHub release here, and
       # release.yml (release-maven-central-tag-after-publish.yml) creates them once published.
       # tag-after-publish: true
+      # Stop when nothing but docs, CI files or the version file changed since the last release.
+      # require-changes: true
+      # ignore-paths: |
+      #   .github/**
+      #   docs/**
+      #   **/*.md

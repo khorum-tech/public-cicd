@@ -43,6 +43,30 @@ release made in the GitHub UI would create the tag first.
 See [`examples/release-maven-central-tag-after-publish.yml`](../examples/release-maven-central-tag-after-publish.yml)
 and the commented `tag-after-publish` line in [`examples/create-release.yml`](../examples/create-release.yml).
 
+### Skip releases with no changes
+
+The release workflow bumps the version file after each release, so pressing Create Release again
+releases the next version even when nothing changed. With `require-changes: true`, Create Release
+first compares the commit with the previous release tag (the newest tag matching `tag-pattern`
+that the commit contains) and stops with an error when every changed file is the version file or
+matches `ignore-paths`. The run summary lists what changed, or what was ignored. With no earlier
+tag it releases as usual.
+
+```yaml
+    with:
+      publish-workflow: release.yml
+      require-changes: true
+      ignore-paths: |
+        .github/**
+        docs/**
+        examples/**
+        **/*.md
+```
+
+Each entry is a git glob: `**` matches across folders, so `**/*.md` covers Markdown files at any
+depth, the root included. Leave out anything that ends up in the published artifacts or changes
+how they are built, such as `src/**`, the build scripts and the version catalog.
+
 Publishing works before any accounts exist: the `dry-run` modes need no secrets, and a `release`
 without the publishing secrets skips that step with a warning so the rest still runs.
 
@@ -94,6 +118,8 @@ on:
 | `tag-pattern` | `'v*'` | Glob used to find the previous release |
 | `extra-notes` | `''` | Text added after the commit list |
 | `publish-workflow` | `''` | Workflow file to start on the new tag, e.g. `release.yml` |
+| `require-changes` | `false` | Stop without releasing when nothing outside `ignore-paths` and the version file changed since the previous release tag (see [Skip releases with no changes](#skip-releases-with-no-changes)) |
+| `ignore-paths` | `''` | Paths that don't count as a change for `require-changes`, one per line or space-separated git globs, e.g. `.github/**` |
 | `tag-after-publish` | `false` | Create no tag or release; start `publish-workflow` on the release branch with `version` and `sha` inputs (see [Tag after publish](#tag-after-publish)) |
 
 | Output | Description |
