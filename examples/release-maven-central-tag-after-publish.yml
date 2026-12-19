@@ -1,0 +1,94 @@
+# Publishes a release and tags it only once Maven Central has it. Pair it with create-release.yml
+# set to `tag-after-publish: true`, which starts this workflow on main with the version and the
+# commit to release. Checks run on that commit, the library goes to Maven Central, the job waits
+# until Central serves it, and only then are the vX.Y.Z tag and GitHub release created and VERSION
+# bumped on main. A cancelled, failed or never-synced publish leaves no tag, so the next run can
+# release the same version again.
+name: Release
+run-name: Release ${{ inputs.version }} by ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (set by Create Release)'
+        required: true
+        type: string
+      sha:
+        description: 'Commit to release (set by Create Release)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: khorum-tech/public-cicd/.github/workflows/release-verify-tag.yml@main
+    with:
+      tag: v${{ inputs.version }}
+      sha: ${{ inputs.sha }}
+
+  build-check:
+    needs: verify
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-build.yml@main
+    with:
+      ref: ${{ needs.verify.outputs.sha }}
+
+  detekt-check:
+    needs: [verify, build-check]
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-detekt.yml@main
+    with:
+      ref: ${{ needs.verify.outputs.sha }}
+
+  unit-tests:
+    needs: [verify, build-check]
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-unit-tests.yml@main
+    with:
+      ref: ${{ needs.verify.outputs.sha }}
+      add-pr-coverage-comment: false
+
+  publish:
+    needs: [verify, detekt-check, unit-tests]
+    uses: khorum-tech/public-cicd/.github/workflows/gradle-maven-central-publish.yml@main
+    with:
+      mode: release
+      ref: ${{ needs.verify.outputs.sha }}
+      require-secrets: true
+      wait-for-central: 90
+    secrets: inherit
+
+  github-release:
+    needs: [verify, publish]
+    if: needs.publish.outputs.maven-central == 'published'
+    permissions:
+      contents: write
+    uses: khorum-tech/public-cicd/.github/workflows/github-release.yml@main
+    with:
+      tag: ${{ needs.verify.outputs.tag }}
+      target: ${{ needs.verify.outputs.sha }}
+
+  bump-version:
+    needs: [verify, publish, github-release]
+    if: needs.publish.outputs.maven-central == 'published'
+    permissions:
+      contents: write
+    uses: khorum-tech/public-cicd/.github/workflows/version-bump.yml@main
+    with:
+      ref: main
+      only-if-version: ${{ needs.verify.outputs.version }}
+      bump-type: patch
+
+  notify-discord:
+    needs: [verify, publish, github-release, bump-version]
+    if: always()
+    uses: khorum-tech/public-cicd/.github/workflows/notify-discord.yml@main
+    with:
+      workflow_name: ${{ github.workflow }}
+      build_result: ${{ needs.github-release.result == 'success' && 'success' || 'failure' }}
+      version: ${{ needs.verify.outputs.version || inputs.version }}
+      maven_coordinates: org.example:my-library
+      custom_description: ${{ needs.github-release.result == 'success' && 'Released to Maven Central' || 'Release failed, nothing tagged' }}
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.PUBLIC_RELEASE_DISCORD_WEBHOOK }}

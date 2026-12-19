@@ -2,6 +2,8 @@ name: GitHub Release
 
 # Creates a GitHub release for a tag, with notes listing the commits since the previous v* tag.
 # Leaves an existing release (for example one made in the GitHub UI) alone.
+# With `target` (a commit) it also creates the tag there when the tag does not exist yet, which is
+# how the tag-after-publish flow tags a release only after it was published.
 # The caller must grant `contents: write`.
 
 on:
@@ -9,6 +11,11 @@ on:
     inputs:
       tag:
         description: 'Tag to release. Empty uses the tag that triggered the run.'
+        required: false
+        type: string
+        default: ''
+      target:
+        description: 'Commit to create the tag at when it does not exist yet (tag-after-publish). Empty needs an existing tag.'
         required: false
         type: string
         default: ''
@@ -42,7 +49,7 @@ jobs:
       - name: Checkout tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.target || inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Create GitHub release
@@ -51,9 +58,30 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
           TAG_PATTERN: ${{ inputs.tag-pattern }}
           EXTRA_NOTES: ${{ inputs.extra-notes }}
+          TARGET: ${{ inputs.target }}
+          TAG_INPUT: ${{ inputs.tag }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          TAG_ARGS=(--verify-tag)
+          END="$TAG"
+          if [ -n "$TARGET" ]; then
+            if [ -z "$TAG_INPUT" ]; then
+              echo "::error::target needs tag: the tag to create at that commit."
+              exit 1
+            fi
+            TARGET_SHA="$(git rev-parse "$TARGET^{commit}")"
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+              git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+              if [ "$(git rev-parse "$TAG^{commit}")" != "$TARGET_SHA" ]; then
+                echo "::error::Tag $TAG already exists at another commit than $TARGET_SHA."
+                exit 1
+              fi
+            else
+              TAG_ARGS=(--target "$TARGET_SHA")
+              END="$TARGET_SHA"
+            fi
+          fi
           if gh release view "$TAG" > /dev/null 2>&1; then
             echo "Release $TAG already exists; leaving it as is."
             echo "created=false" >> "$GITHUB_OUTPUT"
@@ -61,12 +89,12 @@ jobs:
           fi
           PREV_TAG=$(git tag --list "$TAG_PATTERN" --sort=-v:refname | grep -vx "$TAG" | head -n 1 || true)
           if [ -n "$PREV_TAG" ]; then
-            NOTES=$(git log "${PREV_TAG}..${TAG}" --pretty=format:"- %s" --no-merges)
+            NOTES=$(git log "${PREV_TAG}..${END}" --pretty=format:"- %s" --no-merges)
           else
-            NOTES=$(git log "$TAG" --pretty=format:"- %s" --no-merges -20)
+            NOTES=$(git log "$END" --pretty=format:"- %s" --no-merges -20)
           fi
           if [ -n "$EXTRA_NOTES" ]; then
             NOTES="${NOTES}"$'\n\n'"${EXTRA_NOTES}"
           fi
-          gh release create "$TAG" --verify-tag --title "$TAG" --notes "${NOTES}"
+          gh release create "$TAG" "${TAG_ARGS[@]}" --title "$TAG" --notes "${NOTES}"
           echo "created=true" >> "$GITHUB_OUTPUT"

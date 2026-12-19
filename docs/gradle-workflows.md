@@ -24,6 +24,7 @@ jobs:
 | `build-tasks` | `'classes testClasses'` | Gradle tasks to run |
 | `gradle-args` | `'--no-daemon'` | Additional Gradle arguments |
 | `runs-on` | `'ubuntu-latest'` | Runner (string or JSON array) |
+| `ref` | `''` | Ref to check out, e.g. the commit a release builds (defaults to the triggering ref) |
 
 ### Outputs
 
@@ -68,6 +69,7 @@ jobs:
 | `min-coverage-overall` | `40` | Minimum overall coverage % |
 | `min-coverage-changed-files` | `40` | Minimum coverage for changed files % |
 | `runs-on` | `'ubuntu-latest'` | Runner |
+| `ref` | `''` | Ref to check out (defaults to the triggering ref) |
 
 ---
 
@@ -178,6 +180,7 @@ jobs:
 | `fallback-to-root` | `true` | Run root detekt if module fails |
 | `gradle-args` | `''` | Additional Gradle arguments |
 | `runs-on` | `'ubuntu-latest'` | Runner |
+| `ref` | `''` | Ref to check out (defaults to the triggering ref) |
 
 ---
 

@@ -33,6 +33,11 @@ on:
         required: false
         type: string
         default: 'ubuntu-latest'
+      ref:
+        description: 'Ref to check out (e.g. the commit a release builds). Empty uses the triggering ref.'
+        required: false
+        type: string
+        default: ''
       cleanup-gradle-cache:
         description: 'Clean up potentially corrupted Gradle caches before build'
         required: false
@@ -51,6 +56,8 @@ jobs:
       result: ${{ steps.build.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Setup Java and Gradle
         uses: khorum-tech/public-cicd/.github/actions/setup-java-gradle@eaccdf98275bb882330dad8891d85543f75bb03f # pinned; update together with the action

@@ -13,6 +13,9 @@ name: Gradle Maven Central Publish
 #             central.sonatype.com. Needs the Central token and a signing key.
 #   release   Uploads and releases. Without the Central token it skips with a warning (unless
 #             require-secrets is true), so a tag release can still finish before Central is set up.
+#             With wait-for-central set, it then waits until every published POM can be downloaded
+#             from repo1.maven.org, and fails if one never shows up, so the jobs after it (tag,
+#             GitHub release, version bump) only run once the release is really on Central.
 #
 # Secrets (all optional here; each mode checks what it needs):
 #   MAVEN_CENTRAL_USERNAME, MAVEN_CENTRAL_PASSWORD  Central Portal user token
@@ -76,6 +79,11 @@ on:
         required: false
         type: string
         default: ''
+      wait-for-central:
+        description: 'After a release, minutes to wait for every published POM to be downloadable from Maven Central before the job succeeds. 0 does not wait.'
+        required: false
+        type: number
+        default: 0
       website-update:
         description: 'After a release, set the new version on khorum.org for each published package that apps.yaml lists'
         required: false
@@ -237,6 +245,73 @@ jobs:
               echo "- Released to Maven Central." >> "$GITHUB_STEP_SUMMARY"
               ;;
           esac
+
+      - name: Wait for Maven Central
+        if: steps.check.outputs.run == 'release' && inputs.wait-for-central > 0
+        env:
+          WAIT_MINUTES: ${{ inputs.wait-for-central }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import glob
+          import os
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+          import xml.etree.ElementTree as ET
+
+          urls = {}
+          for path in glob.glob("**/build/publications/*/pom-default.xml", recursive=True):
+              root = ET.parse(path).getroot()
+              ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
+              group = root.findtext(f"{ns}groupId") or root.findtext(f"{ns}parent/{ns}groupId")
+              artifact = root.findtext(f"{ns}artifactId")
+              version = root.findtext(f"{ns}version") or root.findtext(f"{ns}parent/{ns}version")
+              if group and artifact and version:
+                  coordinate = f"{group}:{artifact}:{version}"
+                  urls[coordinate] = (
+                      "https://repo1.maven.org/maven2/"
+                      f"{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
+                  )
+          if not urls:
+              print("::error::No published POMs found to look for on Maven Central.")
+              sys.exit(1)
+
+          def on_central(url):
+              request = urllib.request.Request(url, method="HEAD")
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      return response.status == 200
+              except urllib.error.HTTPError as e:
+                  if e.code == 404:
+                      return False
+                  print(f"::warning::{url} answered {e.code}; trying again.")
+                  return False
+              except (urllib.error.URLError, TimeoutError) as e:
+                  print(f"::warning::{url} could not be reached ({e}); trying again.")
+                  return False
+
+          deadline = time.monotonic() + float(os.environ["WAIT_MINUTES"]) * 60
+          waiting = dict(urls)
+          while True:
+              for coordinate, url in list(waiting.items()):
+                  if on_central(url):
+                      print(f"On Maven Central: {coordinate}")
+                      del waiting[coordinate]
+              if not waiting:
+                  break
+              if time.monotonic() >= deadline:
+                  for coordinate in waiting:
+                      print(f"::error::{coordinate} is not on Maven Central after {os.environ['WAIT_MINUTES']} minutes.")
+                  print("::error::Check the deployment on central.sonatype.com. Nothing was tagged.")
+                  sys.exit(1)
+              print(f"Waiting for {len(waiting)} of {len(urls)} on Maven Central...")
+              time.sleep(60)
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write("- Confirmed on Maven Central: " + ", ".join(sorted(urls)) + "\n")
+          PY
 
       - name: Find published packages
         id: packages

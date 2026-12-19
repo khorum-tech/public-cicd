@@ -18,3 +18,6 @@ jobs:
     with:
       version-file: VERSION
       publish-workflow: release.yml
+      # Tag only after Maven Central has the release: no tag or GitHub release here, and
+      # release.yml (release-maven-central-tag-after-publish.yml) creates them once published.
+      # tag-after-publish: true

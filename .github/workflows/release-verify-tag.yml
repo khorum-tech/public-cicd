@@ -4,6 +4,10 @@ name: Verify Release Tag
 # file at the tagged commit (a trailing -SNAPSHOT there is ignored), and the tagged commit is on
 # the release branch. Call it first from a workflow triggered by a published release, a tag push
 # or a workflow_dispatch on the tag, and feed its `version` output to the jobs after it.
+#
+# With `sha` set (the tag-after-publish flow of release-create.yml) it checks a commit that is
+# not tagged yet: the version file there must match `tag`, the commit must be on the release
+# branch, and the tag must not exist yet. Feed its `sha` output to the checkouts after it.
 
 on:
   workflow_call:
@@ -23,6 +27,11 @@ on:
         required: false
         type: string
         default: ''
+      sha:
+        description: 'Commit to release before it is tagged (tag-after-publish). Needs tag, and the tag must not exist yet.'
+        required: false
+        type: string
+        default: ''
       runs-on:
         description: 'Runner to use'
         required: false
@@ -35,6 +44,9 @@ on:
       tag:
         description: 'The verified tag (e.g. v1.2.3)'
         value: ${{ jobs.verify.outputs.tag }}
+      sha:
+        description: 'The verified commit'
+        value: ${{ jobs.verify.outputs.sha }}
 
 jobs:
   verify:
@@ -43,11 +55,12 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
       tag: ${{ steps.check.outputs.tag }}
+      sha: ${{ steps.check.outputs.sha }}
     steps:
       - name: Checkout tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.sha || inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Check tag against version file and branch
@@ -56,8 +69,24 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
           VERSION_FILE: ${{ inputs.version-file }}
           RELEASE_BRANCH: ${{ inputs.release-branch }}
+          SHA: ${{ inputs.sha }}
+          TAG_INPUT: ${{ inputs.tag }}
         run: |
           set -euo pipefail
+          if [ -n "$SHA" ]; then
+            if [ -z "$TAG_INPUT" ]; then
+              echo "::error::sha needs tag: the tag the release will create."
+              exit 1
+            fi
+            if [ "$(git rev-parse HEAD)" != "$(git rev-parse "$SHA^{commit}")" ]; then
+              echo "::error::Could not check out $SHA."
+              exit 1
+            fi
+            if git ls-remote --exit-code --tags origin "refs/tags/$TAG" > /dev/null; then
+              echo "::error::Tag $TAG already exists. Bump $VERSION_FILE before releasing again."
+              exit 1
+            fi
+          fi
           if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Release tags must look like v1.2.3 (got '$TAG')."
             exit 1
@@ -82,4 +111,5 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "Releasing $TAG ($VERSION_FILE = $FILE_VERSION)" >> "$GITHUB_STEP_SUMMARY"
