@@ -20,7 +20,7 @@ the public-cicd compare view so the change can be checked against the hash.
 | Push to `main` | those with `track: main` | if `mode: live` |
 | Push of a `v*` tag | those with `track: release` | if `mode: live` |
 | Every evening (23:15 UTC) | all | if `mode: live`; catches up on deferred or failed runs |
-| By hand | all, or the ones named | dry run unless `live` is picked |
+| By hand | all, or the ones named | dry run unless `live` is picked; `include-unchanged` moves pins even where nothing a repository uses changed |
 
 Runs never overlap. A live run inside the quiet hours (weekdays 8 AM to 5 PM Chicago by default)
 only reports, and the evening run pushes. A manual run can override that.

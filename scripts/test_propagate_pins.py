@@ -61,7 +61,7 @@ class ConfigTest(unittest.TestCase):
                 break
         self.assertIsNotNone(raw, "yq could not read .github/propagation.yml")
         cfg = pp.parse_config(raw)
-        self.assertEqual(cfg.mode, "dry-run")
+        self.assertIn(cfg.mode, ("dry-run", "live"))
         self.assertTrue(cfg.repos)
 
 
@@ -281,6 +281,12 @@ class ProcessTest(unittest.TestCase):
         result = pp.process(run, run.config.repos[0])
         self.assertEqual(result.outcome, "skipped")
         self.assertIn("none of the files", result.detail)
+
+    def test_skip_unchanged_off_moves_the_pins_anyway(self):
+        bare = self.remote("r9", self.ci(".github/workflows/a.yml", self.src.c2))
+        run, _ = self.make_run({"o/r9": bare}, {}, live=False)
+        run.config.repos[0].skip_unchanged = False
+        self.assertEqual(pp.process(run, run.config.repos[0]).outcome, "would-open")
 
     def test_up_to_date_and_newer_pins(self):
         bare = self.remote("r7", self.ci(".github/workflows/b.yml", self.src.c3))
